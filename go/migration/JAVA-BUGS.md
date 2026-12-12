@@ -4350,12 +4350,12 @@ was taken; the sample simply did not hold them.
 
 **Resolved upstream** Apache `f4a6e1163`, PDFBOX-6321, in the sync of
 2026-12-12. The filters are selected by `COSName` rather than cast wholesale,
-so an unresolved reference is no longer handed back as one. **The port still
-carries it**: `filterList` in `go/pdfbox/cos/stream.go` reads the array with
-`Get(i)` and refuses a `/Filter` that holds an indirect reference, where the
-Java now dereferences it with `getObject(i)` — Apache `2d4a953c4` beside
-`f4a6e1163`. `PDStream.Filters` likewise still appends what the failed
-assertion gave it. Nothing in `go/` has been changed for this. See
+so an unresolved reference is no longer handed back as one. The port follows
+the first half: `filterList` in `go/pdfbox/cos/stream.go` dereferences each
+entry with `GetObject`, as Apache `2d4a953c4` does, so a `/Filter` array
+holding a reference decodes on both sides now and an entry that really is not
+a name is still refused — `pdfbox6321filter_test.go`. `PDStream.Filters` still
+appends what the failed assertion gave it, which is `f4a6e1163`'s half. See
 [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
 
 **Confidence** certain. Both sides were run on the qpdf documents, and both
