@@ -605,10 +605,11 @@ assert.
 2026-12-12. The loop reads `hex.charAt(start + i)`, so the offset it computed
 is the offset it uses. **The `Kept in the Go` judgement above was wrong**: the
 defect is observable, not unobservable. Only the *length* of the leading
-whitespace was honoured, so `" 4142 "` came back refused as an invalid hex
-string — and as `?` 0x41 under force parsing — where the Java now answers 0x41
-0x42. The port still indexes from zero, so it is behind the new reference;
-nothing in `go/` has been changed for this. See
+whitespace was honoured, so `"  4142  "` was refused as an invalid hex string —
+and came back as `?` 0x41 under force parsing — where the Java answers 0x41
+0x42. `ParseHexString` indexes from the offset it computes now, as Apache does,
+and `TestStringObjParseHexWhitespace` in `go/pdfbox/cos/string_test.go` holds
+the Java's values. See
 [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
 
 **Confidence** high. The offset is plainly computed and plainly not used, and
