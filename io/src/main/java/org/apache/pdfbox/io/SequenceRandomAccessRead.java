@@ -19,12 +19,16 @@ package org.apache.pdfbox.io;
 import java.io.IOException;
 import java.util.List;
 import java.util.stream.Collectors;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 /**
  * Wrapper class to combine several RandomAccessRead instances so that they can be accessed as one big RandomAccessRead.
  */
 public class SequenceRandomAccessRead implements RandomAccessRead
 {
+    private static final Logger LOG = LogManager.getLogger(SequenceRandomAccessRead.class);
+
     private final List<RandomAccessRead> readerList;
     private final long[] startPositions;
     private final long[] endPositions;
@@ -41,10 +45,6 @@ public class SequenceRandomAccessRead implements RandomAccessRead
         {
             throw new IllegalArgumentException("Missing input parameter");
         }
-        if (randomAccessReadList.isEmpty())
-        {
-            throw new IllegalArgumentException("Empty list");
-        }
         readerList = randomAccessReadList.stream() //
                 .filter(r -> {
                     try
@@ -56,6 +56,10 @@ public class SequenceRandomAccessRead implements RandomAccessRead
                         throw new IllegalArgumentException("Problematic list", e);
                     }
                 }).collect(Collectors.toList());
+        if (randomAccessReadList.isEmpty())
+        {
+            throw new IllegalArgumentException("Empty list");
+        }
         currentRandomAccessRead = readerList.get(currentIndex);
         numberOfReader = readerList.size();
         startPositions = new long[numberOfReader];
@@ -78,9 +82,11 @@ public class SequenceRandomAccessRead implements RandomAccessRead
     @Override
     public void close() throws IOException
     {
+        IOException firstException = null;
         for (RandomAccessRead randomAccessRead : readerList)
         {
-            randomAccessRead.close();
+            firstException = IOUtils.closeAndLogException(randomAccessRead, LOG,
+                            "RandomAccessRead", firstException);
         }
         readerList.clear();
         currentRandomAccessRead = null;
@@ -129,7 +135,12 @@ public class SequenceRandomAccessRead implements RandomAccessRead
         while (bytesRead > -1 && bytesRead < maxAvailBytes)
         {
             randomAccessRead = getCurrentReader();
-            bytesRead += randomAccessRead.read(b, offset + bytesRead, maxAvailBytes - bytesRead);
+            int br = randomAccessRead.read(b, offset + bytesRead, maxAvailBytes - bytesRead);
+            if (br == -1)
+            {
+                break;
+            }
+            bytesRead += br;
         }
         currentPosition += bytesRead;
         return bytesRead;

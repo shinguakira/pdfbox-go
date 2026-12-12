@@ -122,6 +122,21 @@ public class PDType0Font extends PDFont implements PDVectorFont
     }
 
     /**
+     * Creates a new PDType0Font font
+     *
+     * @param doc   document
+     * @param fontBytes array of bytes of the font
+     * @param embedSubset font shall be embedded, if true
+     * @param vertical vertical font, if true
+     * @throws IOException if an I/O error occurs
+     */
+    protected PDType0Font(PDDocument doc, byte[] fontBytes, boolean embedSubset, boolean vertical) throws IOException
+    {
+        this(doc, (new TTFParser()).parse(new RandomAccessReadBuffer(fontBytes)),
+                embedSubset, true, vertical);
+    }
+
+    /**
      * Private. Creates a new PDType0Font font for embedding.
      *
      * @param document
@@ -133,7 +148,7 @@ public class PDType0Font extends PDFont implements PDVectorFont
      * @param vertical whether to enable vertical substitutions.
      * @throws IOException
      */
-    private PDType0Font(PDDocument document, TrueTypeFont ttf, boolean embedSubset,
+    protected PDType0Font(PDDocument document, TrueTypeFont ttf, boolean embedSubset,
             boolean closeTTF, boolean vertical) throws IOException
     {
         if (vertical)
@@ -632,7 +647,9 @@ public class PDType0Font extends PDFont implements PDVectorFont
                         List<Integer> codes = cmap.getCharCodes(gid);
                         if (codes != null && !codes.isEmpty())
                         {
-                            return Character.toString((char) (int) codes.get(0));
+                            // a font cmap (format 12) can map the glyph to a supplementary
+                            // character, which takes two chars
+                            return new String(Character.toChars(codes.get(0)));
                         }
                     }
                 }

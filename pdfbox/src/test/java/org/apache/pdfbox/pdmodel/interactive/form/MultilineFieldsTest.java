@@ -44,7 +44,7 @@ class MultilineFieldsTest
     private static final String TEST_VALUE = "Lorem ipsum dolor sit amet, consetetur sadipscing elitr, " +
             "sed diam nonumy eirmod tempor invidunt ut labore et dolore magna aliquyam";
 
-    
+
     private PDDocument document;
     private PDAcroForm acroForm;
 
@@ -94,47 +94,66 @@ class MultilineFieldsTest
 
         field = (PDTextField) acroForm.getField("AlignRight-Border_Wide");
         field.setValue(TEST_VALUE);
-        
+
         // compare rendering
         File file = new File(OUT_DIR, NAME_OF_PDF);
         document.save(file);
         if (!TestPDFToImage.doTestFile(file, IN_DIR.getAbsolutePath(), OUT_DIR.getAbsolutePath()))
         {
             // don't fail, rendering is different on different systems, result must be viewed manually
-            System.err.println ("Rendering of " + file + " failed or is not identical to expected rendering in " + IN_DIR + " directory");
-        }       
+            System.err.println("Rendering of " + file + " failed or is not identical to expected rendering in " + IN_DIR + " directory");
+        }
     }
 
-    // Test for PDFBOX-3812
+    // Test for PDFBOX-3812 and PDFBOX-6345
     @Test
     void testMultilineAuto() throws IOException
     {
-        try (PDDocument document = Loader.loadPDF(new File(IN_DIR, "PDFBOX3812-acrobat-multiline-auto.pdf")))
+        String filename = "PDFBOX3812-acrobat-multiline-auto.pdf";
+        try (PDDocument doc = Loader.loadPDF(new File(IN_DIR, filename)))
         {
-            PDAcroForm acroForm = document.getDocumentCatalog().getAcroForm();
-            
+            PDAcroForm localAcroForm = doc.getDocumentCatalog().getAcroForm();
+
             // Get and store the field sizes in the original PDF
-            PDTextField fieldMultiline = (PDTextField) acroForm.getField("Multiline");
+            PDTextField fieldMultiline = (PDTextField) localAcroForm.getField("Multiline");
             float fontSizeMultiline = getFontSizeFromAppearanceStream(fieldMultiline);
-            
-            PDTextField fieldSingleline = (PDTextField) acroForm.getField("Singleline");
+
+            PDTextField fieldSingleline = (PDTextField) localAcroForm.getField("Singleline");
             float fontSizeSingleline = getFontSizeFromAppearanceStream(fieldSingleline);
-            
-            PDTextField fieldMultilineAutoscale = (PDTextField) acroForm.getField("MultilineAutoscale");
+
+            PDTextField fieldMultilineAutoscale = (PDTextField) localAcroForm.getField("MultilineAutoscale");
             float fontSizeMultilineAutoscale = getFontSizeFromAppearanceStream(fieldMultilineAutoscale);
-            
-            PDTextField fieldSinglelineAutoscale = (PDTextField) acroForm.getField("SinglelineAutoscale");
+
+            PDTextField fieldSinglelineAutoscale = (PDTextField) localAcroForm.getField("SinglelineAutoscale");
             float fontSizeSinglelineAutoscale = getFontSizeFromAppearanceStream(fieldSinglelineAutoscale);
-            
+
             fieldMultiline.setValue("Multiline - Fixed");
             fieldSingleline.setValue("Singleline - Fixed");
             fieldMultilineAutoscale.setValue("Multiline - auto");
             fieldSinglelineAutoscale.setValue("Singleline - auto");
-            
+
             assertEquals(fontSizeMultiline, getFontSizeFromAppearanceStream(fieldMultiline), 0.001f);
             assertEquals(fontSizeSingleline, getFontSizeFromAppearanceStream(fieldSingleline), 0.001f);
             assertEquals(fontSizeMultilineAutoscale, getFontSizeFromAppearanceStream(fieldMultilineAutoscale), 0.001f);
             assertEquals(fontSizeSinglelineAutoscale, getFontSizeFromAppearanceStream(fieldSinglelineAutoscale), 0.025f);
+
+            // PDFBOX-6345: a manual approach shows that this specific text should be able to be
+            // wrapped at size 12, but it calculated 11 before the change.
+            fieldMultilineAutoscale.setValue("Lorem ipsum dolor sit amet, consetetur sadipscing elitr, "
+                    + "sed diam nonumy eirmod tempor invidunt ut labore et dolore magna aliquyam erat, sed "
+                    + "diam voluptua. At vero eos et accusam et justo duo dolores et ea rebum. Stet clita kasd "
+                    + "gubergren, no sea takimata sanctus est Lorem ipsum dolor sit amet."
+                    + "Stet clita kasd gubergren, no sea takimata sanctus est Lorem ipsum dolor sit amet. "
+                    + "Lorem ipsum dol");
+            assertEquals(fontSizeMultilineAutoscale, getFontSizeFromAppearanceStream(fieldMultilineAutoscale), 0.001f);
+            // compare rendering
+            File file = new File(OUT_DIR, filename);
+            doc.save(file);
+            if (!TestPDFToImage.doTestFile(file, IN_DIR.getAbsolutePath(), OUT_DIR.getAbsolutePath()))
+            {
+                // don't fail, rendering is different on different systems, result must be viewed manually
+                System.err.println("Rendering of " + file + " failed or is not identical to expected rendering in " + IN_DIR + " directory");
+            }
         }
     }
 
@@ -143,10 +162,10 @@ class MultilineFieldsTest
     void testMultilineBreak() throws IOException
     {
         final String TEST_PDF = "PDFBOX-3835-input-acrobat-wrap.pdf";
-        try (PDDocument document = Loader.loadPDF(new File(IN_DIR, TEST_PDF)))
+        try (PDDocument doc = Loader.loadPDF(new File(IN_DIR, TEST_PDF)))
         {
-            PDAcroForm localAcroForm = document.getDocumentCatalog().getAcroForm();
-            
+            PDAcroForm localAcroForm = doc.getDocumentCatalog().getAcroForm();
+
             // Get and store the field sizes in the original PDF
             PDTextField fieldInput = (PDTextField) localAcroForm.getField("filled");
             String fieldValue = fieldInput.getValue();
@@ -166,9 +185,9 @@ class MultilineFieldsTest
     {
         PDAnnotationWidget widget = field.getWidgets().get(0);
         PDFStreamParser parser = new PDFStreamParser(widget.getNormalAppearanceStream());
-        
+
         Object token = parser.parseNextToken();
-                
+
         while (token != null)
         {
             if (token instanceof COSName && ((COSName) token).getName().equals("Helv"))
@@ -188,11 +207,11 @@ class MultilineFieldsTest
     {
         PDAnnotationWidget widget = field.getWidgets().get(0);
         PDFStreamParser parser = new PDFStreamParser(widget.getNormalAppearanceStream());
-        
+
         Object token = parser.parseNextToken();
-        
+
         List<String> lines = new ArrayList<>();
-                
+
         while (token != null)
         {
             if (token instanceof COSString)
@@ -204,11 +223,11 @@ class MultilineFieldsTest
         return lines;
     }
 
-    
+
     @AfterEach
     void tearDown() throws IOException
     {
         document.close();
     }
-    
+
 }

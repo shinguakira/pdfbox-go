@@ -880,7 +880,7 @@ public class XMPSchema extends AbstractStructuredType
         List<AbstractField> toDelete = new ArrayList<>();
         for (AbstractField tmp : seq.getContainer().getAllProperties())
         {
-            if (tmp instanceof DateType && ((DateType) tmp).getValue().equals(date))
+            if (tmp instanceof DateType && date.equals(((DateType) tmp).getValue()))
             {
                 toDelete.add(tmp);
             }
@@ -939,7 +939,11 @@ public class XMPSchema extends AbstractStructuredType
         {
             if (child instanceof DateType)
             {
-                retval.add(((DateType) child).getValue());
+                Calendar cal = ((DateType) child).getValue();
+                if (cal != null)
+                {
+                    retval.add(cal);
+                }
             }
         }
         return retval;
@@ -957,7 +961,7 @@ public class XMPSchema extends AbstractStructuredType
         AbstractField xdefault = null;
         boolean xdefaultFound = false;
         // If alternatives contains x-default in first value
-        if (it.hasNext() && it.next().getAttribute(XmpConstants.LANG_NAME).getValue().equals(XmpConstants.X_DEFAULT))
+        if (it.hasNext() && XmpConstants.X_DEFAULT.equals(it.next().getAttribute(XmpConstants.LANG_NAME).getValue()))
         {
             return;
         }
@@ -965,7 +969,7 @@ public class XMPSchema extends AbstractStructuredType
         while (it.hasNext() && !xdefaultFound)
         {
             xdefault = it.next();
-            if (xdefault.getAttribute(XmpConstants.LANG_NAME).getValue().equals(XmpConstants.X_DEFAULT))
+            if (XmpConstants.X_DEFAULT.equals(xdefault.getAttribute(XmpConstants.LANG_NAME).getValue()))
             {
                 alt.removeProperty(xdefault);
                 xdefaultFound = true;
@@ -1158,10 +1162,7 @@ public class XMPSchema extends AbstractStructuredType
                                 tmpEmbeddedProperty.getPropertyName().equals(analyzedPropQualifiedName))
                         {
                             Iterator<AbstractField> itNewValues = ((ArrayProperty) child).getContainer().getAllProperties().iterator();
-                            if (mergeComplexProperty(itNewValues, (ArrayProperty) tmpEmbeddedProperty)) 
-                            {
-                                return;
-                            }
+                            mergeComplexProperty(itNewValues, (ArrayProperty) tmpEmbeddedProperty);
                         }
                     }
                 }
@@ -1178,15 +1179,20 @@ public class XMPSchema extends AbstractStructuredType
         while (itNewValues.hasNext())
         {
             TextType tmpNewValue = (TextType) itNewValues.next();
+            boolean held = false;
             for (AbstractField abstractField : arrayProperty.getContainer().getAllProperties())
             {
                 TextType tmpOldValue = (TextType) abstractField;
                 if (tmpOldValue.getStringValue().equals(tmpNewValue.getStringValue()))
                 {
-                    return true;
+                    held = true;
+                    break;
                 }
             }
-            arrayProperty.getContainer().addProperty(tmpNewValue);
+            if (!held)
+            {
+                arrayProperty.getContainer().addProperty(tmpNewValue);
+            }
         }
         return false;
     }

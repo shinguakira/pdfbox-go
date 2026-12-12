@@ -30,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -43,8 +44,10 @@ import java.io.Writer;
 
 import java.net.URISyntaxException;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
@@ -55,6 +58,7 @@ import org.apache.fontbox.util.BoundingBox;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.cos.COSDictionary;
 import org.apache.pdfbox.cos.COSName;
+import org.apache.pdfbox.cos.COSStream;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -69,6 +73,7 @@ import org.apache.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPa
 import org.apache.pdfbox.pdmodel.interactive.documentnavigation.outline.PDDocumentOutline;
 import org.apache.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem;
 import org.apache.pdfbox.pdmodel.interactive.pagenavigation.PDThreadBead;
+import org.apache.pdfbox.util.Matrix;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -853,10 +858,261 @@ class TestTextStripper
         }
     }
 
+    /**
+     * Test that an /ActualText sequence that isn't closed on a page doesn't replace the text of the
+     * following pages or of the next document processed by the same stripper.
+     *
+     * @throws IOException
+     */
+    @Test
+    void testUnclosedActualText() throws IOException
+    {
+        PDFTextStripper localStripper = new PDFTextStripper();
+        localStripper.setLineSeparator("\n");
+        localStripper.setPageEnd("\n");
+        try (PDDocument doc = new PDDocument())
+        {
+            PDPage page1 = new PDPage();
+            try (PDPageContentStream cs = new PDPageContentStream(doc, page1))
+            {
+                cs.beginText();
+                cs.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), 12);
+                cs.newLineAtOffset(50, 700);
+                cs.beginMarkedContent(COSName.SPAN, createActualText("X"));
+                cs.showText("one");
+                cs.endText();
+            }
+            doc.addPage(page1);
+            doc.addPage(createPageWithText(doc, "two"));
+            assertEquals("X\ntwo\n", localStripper.getText(doc));
+        }
+        try (PDDocument doc = new PDDocument())
+        {
+            doc.addPage(createPageWithText(doc, "three"));
+            assertEquals("three\n", localStripper.getText(doc));
+        }
+    }
+
+    /**
+     * PDFBOX-6339: Test that a surrogate pair (here an emoji) in a right-to-left run keeps the
+     * order of its high and low surrogate when the run is reversed.
+     *
+     * @throws IOException
+     */
+    @Test
+    void testSurrogatePairInRightToLeftText() throws IOException
+    {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (PDDocument doc = new PDDocument())
+        {
+            PDType1Font font = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
+            PDPage page = new PDPage();
+            try (PDPageContentStream cs = new PDPageContentStream(doc, page))
+            {
+                cs.beginText();
+                cs.setFont(font, 12);
+                cs.newLineAtOffset(50, 700);
+                cs.showText("abc");
+                cs.endText();
+            }
+            doc.addPage(page);
+
+            // map "abc" to Hebrew alef, an emoji (U+1F600) and Hebrew bet, in visual order
+            String cmap = "/CIDInit /ProcSet findresource begin\n"
+                    + "12 dict begin\n"
+                    + "begincmap\n"
+                    + "/CMapName /Test def\n"
+                    + "1 begincodespacerange <00> <FF> endcodespacerange\n"
+                    + "3 beginbfchar\n"
+                    + "<61> <05D0>\n"
+                    + "<62> <D83DDE00>\n"
+                    + "<63> <05D1>\n"
+                    + "endbfchar\n"
+                    + "endcmap\n"
+                    + "CMapName currentdict /CMap defineresource pop\n"
+                    + "end\n"
+                    + "end\n";
+            COSStream toUnicode = doc.getDocument().createCOSStream();
+            try (OutputStream os = toUnicode.createOutputStream())
+            {
+                os.write(cmap.getBytes(StandardCharsets.US_ASCII));
+            }
+            font.getCOSObject().setItem(COSName.TO_UNICODE, toUnicode);
+            doc.save(baos);
+        }
+
+        // reload so that the font reads the ToUnicode CMap
+        try (PDDocument doc = Loader.loadPDF(baos.toByteArray()))
+        {
+            PDFTextStripper localStripper = new PDFTextStripper();
+            localStripper.setLineSeparator("\n");
+            localStripper.setPageEnd("\n");
+            assertEquals("ב😀א\n", localStripper.getText(doc));
+        }
+    }
+
+    /**
+     * Test that text inside a bead belongs to the bead's article when the cropbox differs from the
+     * media box and the page is rotated.
+     *
+     * @throws IOException
+     */
+    @Test
+    void testBeadWithCropBoxAndRotation() throws IOException
+    {
+        // points next to the bead (200 300 400 400), in the order in which they are displayed at
+        // the top for the rotations 0, 90, 180 and 270, e.g. a page rotated by 90 degrees shows
+        // its left side at the top
+        float[][] sides = { { 250, 600 }, { 40, 350 }, { 250, 100 }, { 450, 350 } };
+        for (int rotation : new int[] { 0, 90, 180, 270 })
+        {
+            float[] above = sides[rotation / 90];
+            float[] below = sides[(rotation / 90 + 2) % 4];
+            try (PDDocument doc = new PDDocument())
+            {
+                PDPage page = new PDPage(new PDRectangle(600, 800));
+                page.setCropBox(new PDRectangle(20, 10, 560, 700));
+                page.setRotation(rotation);
+                try (PDPageContentStream cs = new PDPageContentStream(doc, page))
+                {
+                    PDFont font = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
+                    showRotatedText(cs, font, "BEFORE", rotation, above[0], above[1]);
+                    showRotatedText(cs, font, "IN", rotation, 250, 350);
+                    showRotatedText(cs, font, "AFTER", rotation, below[0], below[1]);
+                }
+                PDThreadBead bead = new PDThreadBead();
+                bead.setRectangle(new PDRectangle(200, 300, 200, 100));
+                page.setThreadBeads(List.of(bead));
+                doc.addPage(page);
+
+                PDFTextStripper localStripper = new PDFTextStripper();
+                localStripper.setLineSeparator("\n");
+                localStripper.setPageEnd("\n");
+                localStripper.setArticleStart("[");
+                localStripper.setArticleEnd("]");
+                String actual = localStripper.getText(doc);
+                // articles: before the bead, the bead, after the bead
+                assertEquals("[BEFORE][IN][AFTER]\n", actual, "failure at rotation " + rotation);
+            }
+        }
+    }
+
+    /**
+     * Test that a page with fewer beads than the previous page doesn't get the articles of the
+     * previous page.
+     *
+     * @throws IOException
+     */
+    @Test
+    void testFewerBeadsThanPreviousPage() throws IOException
+    {
+        try (PDDocument doc = new PDDocument())
+        {
+            PDPage page1 = new PDPage();
+            try (PDPageContentStream cs = new PDPageContentStream(doc, page1))
+            {
+                PDFont font = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
+                cs.beginText();
+                cs.setFont(font, 12);
+                cs.newLineAtOffset(50, 700);
+                cs.showText("one");
+                cs.endText();
+                cs.beginText();
+                cs.setFont(font, 12);
+                cs.newLineAtOffset(350, 300);
+                cs.showText("two");
+                cs.endText();
+            }
+            PDThreadBead bead1 = new PDThreadBead();
+            bead1.setRectangle(new PDRectangle(40, 650, 200, 100));
+            PDThreadBead bead2 = new PDThreadBead();
+            bead2.setRectangle(new PDRectangle(340, 250, 200, 100));
+            page1.setThreadBeads(List.of(bead1, bead2));
+            doc.addPage(page1);
+            // no beads
+            doc.addPage(createPageWithText(doc, "three"));
+
+            PDFTextStripper localStripper = new PDFTextStripper();
+            localStripper.setLineSeparator("\n");
+            localStripper.setPageEnd("\n");
+            localStripper.setArticleStart("[");
+            localStripper.setArticleEnd("]");
+            // page 1 has 5 articles (before, between and after the beads, and one for each bead),
+            // page 2 has only one
+            assertEquals("[][one][][two][]\n[three]\n", localStripper.getText(doc));
+        }
+    }
+
+    /**
+     * Show text rotated like the page, so that it is upright when the page is displayed.
+     */
+    private static void showRotatedText(PDPageContentStream cs, PDFont font, String text,
+            int rotation, float x, float y) throws IOException
+    {
+        cs.beginText();
+        cs.setFont(font, 12);
+        cs.setTextMatrix(Matrix.getRotateInstance(Math.toRadians(rotation), x, y));
+        cs.showText(text);
+        cs.endText();
+    }
+
+    private static PDPage createPageWithText(PDDocument doc, String text) throws IOException
+    {
+        PDPage page = new PDPage();
+        try (PDPageContentStream cs = new PDPageContentStream(doc, page))
+        {
+            cs.beginText();
+            cs.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), 12);
+            cs.newLineAtOffset(50, 700);
+            cs.showText(text);
+            cs.endText();
+        }
+        return page;
+    }
+
     private static PDPropertyList createActualText(String actualText)
     {
         COSDictionary dict = new COSDictionary();
         dict.setString(COSName.ACTUAL_TEXT, actualText);
         return PDPropertyList.create(dict);
+    }
+
+    @Test
+    void testTooManyBeads() throws IOException
+    {
+        try (PDDocument doc = new PDDocument())
+        {
+            PDPage page = new PDPage();
+            doc.addPage(page);
+            try (PDPageContentStream cs = new PDPageContentStream(doc, page))
+            {
+                cs.beginText();
+                cs.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), 12);
+                cs.newLineAtOffset(100, 700);
+                cs.showText("Hello");
+                cs.endText();
+            }
+            PDThreadBead bead = new PDThreadBead();
+            bead.setRectangle(new PDRectangle(0, 0, 10, 10));
+            final int[] sections = new int[1];
+            PDFTextStripper exstripper = new PDFTextStripper()
+            {
+                @Override
+                protected void endPage(PDPage p)
+                {
+                    sections[0] = getCharactersByArticle().size();
+                }
+            };
+
+            // at the limit, beads are still used
+            page.setThreadBeads(Collections.nCopies(1000, bead));
+            assertEquals("Hello", exstripper.getText(doc).trim());
+            assertEquals(2001, sections[0]);
+
+            // above the limit, they are ignored
+            page.setThreadBeads(Collections.nCopies(1001, bead));
+            assertEquals("Hello", exstripper.getText(doc).trim());
+            assertEquals(1, sections[0]);
+        }
     }
 }

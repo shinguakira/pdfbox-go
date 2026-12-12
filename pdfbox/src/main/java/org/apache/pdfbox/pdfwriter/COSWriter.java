@@ -229,6 +229,9 @@ public class COSWriter implements ICOSVisitor
     private RandomAccessRead incrementalInput;
     private OutputStream incrementalOutput;
     private SignatureInterface signatureInterface;
+
+    // the signature dictionary to be filled, see setSignatureDictionary(), or null
+    private COSDictionary signatureDictionary;
     private byte[] incrementPart;
     private COSArray byteRangeArray;
     private final CompressParameters compressParameters;
@@ -1280,7 +1283,9 @@ public class COSWriter implements ICOSVisitor
 
     private void detectPossibleSignature(COSDictionary obj) throws IOException
     {
-        if (!reachedSignature && incrementalUpdate)
+        // only the signature dictionary set with setSignatureDictionary() is filled, once
+        if (!reachedSignature && incrementalUpdate && obj == signatureDictionary
+                && signatureOffset == 0 && byteRangeOffset == 0)
         {
             COSBase itemType = obj.getItem(COSName.TYPE);
             if (COSName.SIG.equals(itemType) || COSName.DOC_TIME_STAMP.equals(itemType))
@@ -1352,6 +1357,11 @@ public class COSWriter implements ICOSVisitor
         {
             if (signatureOffset == 0 || byteRangeOffset == 0)
             {
+                if (signatureDictionary != null)
+                {
+                    throw new IOException("The signature dictionary wasn't written "
+                            + "or doesn't have a valid placeholder for the signature");
+                }
                 doWriteIncrement();
             }
             else
@@ -1495,16 +1505,34 @@ public class COSWriter implements ICOSVisitor
     }
 
     /**
+     * Sets the signature dictionary that gets the signature when saving incrementally. This is the
+     * dictionary of the signature added with {@code PDDocument.addSignature()}; only this
+     * dictionary is filled with the signature. Has to be called before writing.
+     *
+     * @param signatureDictionary the signature dictionary to be filled, or null if no signature is
+     * to be created.
+     */
+    public void setSignatureDictionary(COSDictionary signatureDictionary)
+    {
+        this.signatureDictionary = signatureDictionary;
+    }
+
+    /**
      * This will write the pdf document. If signature should be created externally,
      * {@link #writeExternalSignature(byte[])} should be invoked to set signature after calling this method.
+     * <p>
+     * When saving incrementally, the signature is written into the signature dictionary set with
+     * {@link #setSignatureDictionary(COSDictionary)}.
      *
      * @param doc The document to write.
      * @param signInterface class to be used for signing; {@code null} if external signing would be performed
      *                      or there will be no signing at all
      *
-     * @throws IOException If an error occurs while generating the data.
+     * @throws IOException If an error occurs while generating the data, or if the added signature
+     * dictionary wasn't written.
      * @throws IllegalStateException If the document has an encryption dictionary but no protection
-     * policy.
+     * policy, or if a signature interface is given for an incremental update but no signature
+     * dictionary was set.
      */
     public void write(PDDocument doc, SignatureInterface signInterface) throws IOException
     {
@@ -1526,6 +1554,11 @@ public class COSWriter implements ICOSVisitor
             });
         }
         signatureInterface = signInterface;
+        if (incrementalUpdate && signatureInterface != null && signatureDictionary == null)
+        {
+            throw new IllegalStateException(
+                    "A signature dictionary must be set with setSignatureDictionary() before signing");
+        }
         number = pdDocument.getDocument().getHighestXRefObjectNumber();
         if (incrementalUpdate)
         {

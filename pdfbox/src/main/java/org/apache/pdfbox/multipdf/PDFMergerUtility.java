@@ -83,6 +83,12 @@ import org.apache.pdfbox.pdmodel.interactive.viewerpreferences.PDViewerPreferenc
 /**
  * This class will take a list of pdf documents and merge them, saving the
  * result in a new document. The class is not thread-safe.
+ * <p>
+ * The content of the source documents is taken over as it is, including active content: the
+ * document-level JavaScript of the name dictionary, the open action if the destination document
+ * has none, and the actions of pages, annotations and form fields. When documents from different
+ * sources are merged, the active content of one source applies to the whole merged document.
+ * Remove it from a source document before merging if that isn't wanted.
  *
  * @author Ben Litchfield
  */
@@ -655,10 +661,13 @@ public class PDFMergerUtility
         }
 
         PageMode destPageMode = destCatalog.getPageMode();
-        if (destPageMode == null)
+        if (destPageMode == PageMode.USE_NONE)
         {
             PageMode srcPageMode = srcCatalog.getPageMode();
-            destCatalog.setPageMode(srcPageMode);
+            if (srcPageMode != PageMode.USE_NONE)
+            {
+                destCatalog.setPageMode(srcPageMode);
+            }
         }
 
         mergePageLabels(source, destination, srcCatalog, destCatalog, cloner);

@@ -48,7 +48,7 @@ import org.apache.pdfbox.pdmodel.font.PDType0Font;
 public class GlyphLayoutProcessorAwt extends AbstractGlyphLayoutProcessor implements GlyphLayoutProcessorInterface
 {
 
-    private final GlyphLayoutFontLoaderAwt glyphLayoutFontLoaderAwt = new GlyphLayoutFontLoaderAwt();
+    private final GlyphLayoutFontLoaderAwt glyphLayoutFontLoaderAwt = createGlyphLayoutFontLoaderAwt();
 
 
     /**
@@ -56,7 +56,7 @@ public class GlyphLayoutProcessorAwt extends AbstractGlyphLayoutProcessor implem
      *
      * @param options
      */
-    public GlyphLayoutProcessorAwt(GlyphLayoutProcessorOptions options)
+    public GlyphLayoutProcessorAwt(Options options)
     {
         super(options);
     }
@@ -67,6 +67,15 @@ public class GlyphLayoutProcessorAwt extends AbstractGlyphLayoutProcessor implem
      */
     public GlyphLayoutProcessorAwt()
     {
+    }
+
+    /**
+     * Create GlyphLayoutFontLoaderAwt
+     * can be overridden by subclasses
+     */
+    protected GlyphLayoutFontLoaderAwt createGlyphLayoutFontLoaderAwt()
+    {
+        return new GlyphLayoutFontLoaderAwt();
     }
 
     /**
@@ -81,12 +90,10 @@ public class GlyphLayoutProcessorAwt extends AbstractGlyphLayoutProcessor implem
         int firstMissingCharacter = awtFont.canDisplayUpTo(text);
         if (firstMissingCharacter != -1)
         {
-            char c = text.charAt(firstMissingCharacter);
             int codepoint = text.codePointAt(firstMissingCharacter);
-
             throw new IllegalArgumentException(
-                    String.format("Missing glyph in font '%s' for the character '%c', codePoint: %d (U+%04x).",
-                            awtFont.getName(), c, codepoint, codepoint));
+                    String.format("Missing glyph in font '%s' for the character '%s', codePoint: %d (U+%04x).",
+                            awtFont.getName(), new String(Character.toChars(codepoint)), codepoint, codepoint));
         }
     }
 

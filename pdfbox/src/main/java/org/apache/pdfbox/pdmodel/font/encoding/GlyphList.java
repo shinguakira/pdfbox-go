@@ -122,10 +122,10 @@ public final class GlyphList
     {
         try (BufferedReader in = new BufferedReader(new InputStreamReader(input, StandardCharsets.ISO_8859_1)))
         {
-            while (in.ready())
+            String line;
+            while ((line = in.readLine()) != null)
             {
-                String line = in.readLine();
-                if (line != null && !line.startsWith("#"))
+                if (!line.startsWith("#"))
                 {
                     String[] parts = line.split(";");
                     if (parts.length < 2)
@@ -180,7 +180,7 @@ public final class GlyphList
      */
     public String codePointToName(int codePoint)
     {
-        String name = unicodeToName.get(new String(new int[] { codePoint }, 0 , 1));
+        String name = unicodeToName.get(Character.toString(codePoint));
         if (name == null)
         {
             return ".notdef";

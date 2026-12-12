@@ -184,9 +184,9 @@ final class SampledImageReader
         final int height = (int) Math.ceil(clipped.getHeight() / subsampling);
         final int bitsPerComponent = pdImage.getBitsPerComponent();
 
-        if (width <= 0 || height <= 0 || pdImage.getWidth() <= 0 || pdImage.getHeight() <= 0)
+        if (width <= 0 || height <= 0 || pdImage.getWidth() <= 0 || pdImage.getHeight() <= 0 || bitsPerComponent <= 0)
         {
-            throw new IOException("image width and height must be positive");
+            throw new IOException("image width, height and bitsPerComponent must be positive");
         }
 
         try
@@ -238,9 +238,9 @@ final class SampledImageReader
         final int height = pdImage.getHeight();
         final int bitsPerComponent = pdImage.getBitsPerComponent();
 
-        if (width <= 0 || height <= 0)
+        if (width <= 0 || height <= 0 || bitsPerComponent <= 0)
         {
-            throw new IOException("image width and height must be positive");
+            throw new IOException("image width, height and bitsPerComponent must be positive");
         }
 
         try
@@ -516,7 +516,7 @@ final class SampledImageReader
             // compromise between memory and time usage:
             // reading the whole image consumes too much memory
             // reading one pixel at a time makes it slow in our buffering infrastructure 
-            int i = 0;
+            int destPos = 0;
             for (int y = 0; y < starty + scanHeight; ++y)
             {
                 int inputResult = input.readNBytes(tempBytes, 0, tempBytes.length);
@@ -536,7 +536,9 @@ final class SampledImageReader
                 {
                     // Not the entire region was requested, but if no subsampling should
                     // be performed, we can still copy the entire part of this row
-                    System.arraycopy(tempBytes, startx * numComponents, bank, y * inputWidth * numComponents, scanWidth * numComponents);
+                    int len = scanWidth * numComponents;
+                    System.arraycopy(tempBytes, startx * numComponents, bank, destPos, len);
+                    destPos += len;
                 }
                 else
                 {
@@ -544,8 +546,8 @@ final class SampledImageReader
                     {
                         for (int c = 0; c < numComponents; c++)
                         {
-                            bank[i] = tempBytes[x * numComponents + c];
-                            ++i;
+                            bank[destPos] = tempBytes[x * numComponents + c];
+                            ++destPos;
                         }
                     }
                 }

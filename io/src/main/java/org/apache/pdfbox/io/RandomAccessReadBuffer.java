@@ -188,6 +188,11 @@ public class RandomAccessReadBuffer implements RandomAccessRead
             bufferListIndex = bufferListMaxIndex;
             currentBuffer = bufferList.get(bufferListIndex);
             currentBufferPointer = chunkSize > 0 ? (int) (size % chunkSize) : 0;
+            if (size > 0 && currentBufferPointer == 0)
+            {
+                // PDFBOX-6389
+                currentBufferPointer = chunkSize;
+            }
         }
         currentBuffer.position(currentBufferPointer);
     }
@@ -254,7 +259,12 @@ public class RandomAccessReadBuffer implements RandomAccessRead
             {
                 nextBuffer();
             }
-            bytesRead += readRemainingBytes(b, offset + bytesRead, length - bytesRead);
+            int br = readRemainingBytes(b, offset + bytesRead, length - bytesRead);
+            if (br == -1)
+            {
+                break;
+            }
+            bytesRead += br;
         }
         return bytesRead;
     }

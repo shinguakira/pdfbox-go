@@ -39,7 +39,11 @@ public class Type2CharStringParser
 
     // The format allows 10 nested subroutine calls, but fonts in use exceed that. This is only a
     // safeguard against endless recursion.
-    protected static final int MAX_SUBR_NESTING = 150;
+    protected static final int MAX_SUBR_NESTING = 50;
+
+    // Limit for the total number of subroutine bytes parsed for a single glyph. Subroutines that
+    // call each other repeatedly can otherwise cause exponential work within the nesting limit.
+    protected static final long MAX_SUBR_BYTES = 1L << 20;
 
     private final String fontName;
 
@@ -149,8 +153,15 @@ public class Type2CharStringParser
             throw new IOException("Subroutines are nested more than " + MAX_SUBR_NESTING
                     + " levels deep in font " + fontName);
         }
+        glyphData.subrBytes += subrBytes.length;
+        if (glyphData.subrBytes > MAX_SUBR_BYTES)
+        {
+            throw new IOException("Subroutines exceed the limit of " + MAX_SUBR_BYTES
+                    + " bytes in font " + fontName);
+        }
         glyphData.subrNesting++;
         parseSequence(subrBytes, globalSubrIndex, localSubrIndex, glyphData);
+        glyphData.subrNesting--;
         Object lastItem = glyphData.sequence.get(glyphData.sequence.size() - 1);
         if (lastItem instanceof CharStringCommand
                 && Type2KeyWord.RET == ((CharStringCommand) lastItem).getType2KeyWord())
@@ -216,8 +227,8 @@ public class Type2CharStringParser
         if (b0 == 255)
         {
             short value = input.readShort();
-            // The lower bytes are representing the digits after the decimal point
-            double fraction = input.readUnsignedShort() / 65535d;
+            // 16.16 fixed point: the lower bytes are the fraction in units of 1/65536
+            double fraction = input.readUnsignedShort() / 65536d;
             return value + fraction;
         }
         throw new IllegalArgumentException();
@@ -260,6 +271,7 @@ public class Type2CharStringParser
         int hstemCount = 0;
         int vstemCount = 0;
         int subrNesting = 0;
+        long subrBytes = 0;
 
         private GlyphData()
         {

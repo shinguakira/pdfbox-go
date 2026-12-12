@@ -62,6 +62,16 @@ public abstract class PDCIDFont implements COSObjectable
     private final Map<Integer, Vector> positionVectors = new HashMap<>();
     // cid-ranges for verticalDisplacements and positionVectors
     private final List<VerticalDisplacementRange> displacementRanges = new ArrayList<>();
+    // cid-ranges for horizontal widths
+    private final List<WidthRange> widthRanges = new ArrayList<>();
+    // Using ranges instead of just storing the widths was done because of OOM conditions
+    // in PDFBOX-6319 and PDFBOX-6175.
+    // The code changes result in different behavior if ranges overlap, or
+    // if ranges and individual widths overlap, and individual widths are considered first.
+    // The new behavior may be slightly slower. Claude suggests to use a TreeMap keyed by range
+    // and use floorEntry() to find the match, but it needs to trim or split ranges on insert
+    // which adds complexity to our code.
+    // Another alternative would be to use the old behavior for small ranges.
 
     private final float[] dw2 = { 880, -1000 };
 
@@ -162,9 +172,9 @@ public abstract class PDCIDFont implements COSObjectable
                     int startRange = firstCode.intValue();
                     int endRange = secondCode.intValue();
                     float width = rangeWidth.floatValue();
-                    for (int i = startRange; i <= endRange; i++)
+                    if (endRange >= startRange)
                     {
-                        widths.put(i, width);
+                        widthRanges.add(new WidthRange(startRange, endRange, width));
                     }
                 }
             }
@@ -175,7 +185,7 @@ public abstract class PDCIDFont implements COSObjectable
     {
         // default position vector and vertical displacement vector
         COSArray dw2Array = dict.getCOSArray(COSName.DW2);
-        if (dw2Array != null)
+        if (dw2Array != null && dw2Array.size() >= 2)
         {
             COSBase base0 = dw2Array.getObject(0);
             COSBase base1 = dw2Array.getObject(1);
@@ -190,7 +200,7 @@ public abstract class PDCIDFont implements COSObjectable
         COSArray w2Array = dict.getCOSArray(COSName.W2);
         if (w2Array != null)
         {
-            for (int i = 0; i < w2Array.size(); i++)
+            for (int i = 0; i < w2Array.size() - 1; i++)
             {
                 COSBase base = w2Array.getObject(i);
                 if (!(base instanceof COSNumber))
@@ -422,7 +432,17 @@ public abstract class PDCIDFont implements COSObjectable
         Float width = widths.get(cid);
         if (width == null)
         {
-            width = getDefaultWidth();
+            WidthRange widthRange = widthRanges.stream() //
+                    .filter(wr -> wr.rangeMatches(cid)) //
+                    .findFirst().orElse(null);
+            if (widthRange != null)
+            {
+                width = widthRange.getWidth();
+            }
+            else
+            {
+                width = getDefaultWidth();
+            }
         }
         return width;
     }
@@ -438,7 +458,8 @@ public abstract class PDCIDFont implements COSObjectable
      */
     protected boolean hasExplicitWidth(int code, PDType0Font parent)
     {
-        return widths.get(codeToCID(code, parent)) != null;
+        int cid = codeToCID(code, parent);
+        return widths.containsKey(cid) || widthRanges.stream().anyMatch(wr -> wr.rangeMatches(cid));
     }
 
     /**
@@ -528,7 +549,7 @@ public abstract class PDCIDFont implements COSObjectable
         if (Float.compare(averageWidth, 0) == 0)
         {
             float totalWidths = 0.0f;
-            int characterCount = 0;
+            long characterCount = 0;
             if (!widths.isEmpty())
             {
                 for (Float width : widths.values())
@@ -538,6 +559,15 @@ public abstract class PDCIDFont implements COSObjectable
                         totalWidths += width;
                         ++characterCount;
                     }
+                }
+            }
+            for (WidthRange widthRange : widthRanges)
+            {
+                if (widthRange.width > 0)
+                {
+                    long rangeSize = (long) widthRange.rangeEnd - widthRange.rangeStart + 1;
+                    totalWidths += rangeSize * widthRange.width;
+                    characterCount += rangeSize;
                 }
             }
             if (characterCount != 0)
@@ -661,6 +691,30 @@ public abstract class PDCIDFont implements COSObjectable
         public float getVerticalDisplacement()
         {
             return verticalDisplacment;
+        }
+    }
+
+    private static class WidthRange
+    {
+        final int rangeStart;
+        final int rangeEnd;
+        final float width;
+
+        public WidthRange(int start, int end, float width)
+        {
+            rangeStart = start;
+            rangeEnd = end;
+            this.width = width;
+        }
+
+        public boolean rangeMatches(int value)
+        {
+            return value >= rangeStart && value <= rangeEnd;
+        }
+
+        public float getWidth()
+        {
+            return width;
         }
     }
 }

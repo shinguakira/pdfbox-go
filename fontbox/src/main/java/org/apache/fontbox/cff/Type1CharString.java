@@ -472,17 +472,27 @@ public class Type1CharString
         try
         {
             Type1CharString base = font.getType1CharString(baseName);
+            if (base.containsSEAC())
+            {
+                throw new IOException("nested SEAC command in base glyph " + baseName +
+                        " for glyph " + glyphName + " of font " + fontName + " not allowed");
+            }
             path.append(base.getPath().getPathIterator(null), false);
         }
         catch (IOException e)
         {
-            LOG.warn(() -> "invalid seac character in glyph " + glyphName + " of font " + fontName, e);
+            LOG.warn(() -> "invalid SEAC command in glyph " + glyphName + " of font " + fontName, e);
         }
         // accent character
         String accentName = StandardEncoding.INSTANCE.getName(achar.intValue());
         try
         {
             Type1CharString accent = font.getType1CharString(accentName);
+            if (accent.containsSEAC())
+            {
+                throw new IOException("nested SEAC command in accent glyph " + accentName +
+                        " for glyph " + glyphName + " of font " + fontName + " not allowed");
+            }
             GeneralPath accentPath = accent.getPath();
             if (path == accentPath)
             {
@@ -498,7 +508,7 @@ public class Type1CharString
         }
         catch (IOException e)
         {
-            LOG.warn(() -> "invalid seac character in glyph " + glyphName + " of font " + fontName, e);
+            LOG.warn(() -> "invalid SEAC command in glyph " + glyphName + " of font " + fontName, e);
         }
     }
 
@@ -536,6 +546,11 @@ public class Type1CharString
             return type1Sequence.get(type1Sequence.size() - 1);
         }
         return null;
+    }
+
+    private boolean containsSEAC()
+    {
+        return type1Sequence.stream().anyMatch(CharStringCommand.SEAC::equals);
     }
 
     @Override
