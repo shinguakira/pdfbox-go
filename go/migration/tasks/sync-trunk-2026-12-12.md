@@ -105,13 +105,14 @@ The other ten are read, and two of them left work:
 
 - **Entry 11** was marked `Kept in the Go` as unobservable, and that was wrong.
   Only the *length* of the leading whitespace was honoured, so the bytes a
-  caller got back differed. The port still indexes from zero and is behind the
-  new reference.
-- **Entry 90** the port does carry: `filterList` refuses a `/Filter` array that
-  holds an indirect reference, where the Java now dereferences it.
+  caller got back differed. `ParseHexString` indexes from the offset now, as
+  Apache does.
+- **Entry 90** the port did carry: `filterList` refused a `/Filter` array that
+  held an indirect reference. It dereferences with `GetObject` now, and
+  `PDStream.Filters` leaves out an entry that is not a name.
 
-Neither has been changed in `go/`. **Nothing on this branch touches the port**:
-it is the bug list and this file only.
+Those two are the only places the port needed changing for this sync. The other
+forty needed none.
 
 The remaining eight the port never carried, for the reasons the entries already
 gave: Go has no `ready()` (13) and no reflection over constants (42); the port
