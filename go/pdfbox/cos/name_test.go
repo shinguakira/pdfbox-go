@@ -192,3 +192,19 @@ func TestNamePredefined(t *testing.T) {
 		}
 	}
 }
+
+func TestNameBytesIsACopy(t *testing.T) {
+	name := GetPDFName("Type")
+	taken := name.Bytes()
+	if len(taken) == 0 {
+		t.Fatal("Bytes() answered nothing")
+	}
+	taken[0] = 'X'
+
+	if got := GetPDFName("Type").Name(); got != "Type" {
+		t.Errorf("the interned /Type is now /%s; Bytes() handed out the storage", got)
+	}
+	if got := string(name.Bytes()); got != "Type" {
+		t.Errorf("Bytes() now answers %q; it handed out the storage", got)
+	}
+}
