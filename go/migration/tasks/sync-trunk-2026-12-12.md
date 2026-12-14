@@ -77,12 +77,11 @@ The forty were found by machine first: the file changed, the line the entry
 quotes went, and an Apache commit said it was that defect. Every one has since
 been read out of the merged tree, hunk by hunk, and three answers changed.
 
-- **Entry 52 is not fixed.** PDFBOX-6321 made the comparison null-safe ---
-  `X_DEFAULT.equals(...)` rather than the other way round --- which handles an
-  `xml:lang` whose *value* is null. But `reorganizeAltOrder` still writes
-  `it.next().getAttribute(LANG_NAME).getValue()`, so an alternative carrying no
-  `xml:lang` at all still raises NullPointerException. The entry carries a
-  **Not resolved upstream** line now.
+- **Entry 52 is fixed, by a commit this sync did not carry.** PDFBOX-6321 made
+  the comparison null-safe here --- `X_DEFAULT.equals(...)` rather than the
+  other way round --- and Apache `e6071ae77`, sixteen hours later and in the
+  re-pull of 2026-12-14, added the null checks that close the entry. Its
+  caller still dereferences: entry 94.
 - **Entry 5 was never a defect.** `getBytes` returns
   `Arrays.copyOf(nameBytes, nameBytes.length)`, and has since Apache
   `e07c92389` (PDFBOX-6178, 2026-03-19), which predates this fork's snapshot of

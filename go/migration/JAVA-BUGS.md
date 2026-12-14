@@ -62,7 +62,7 @@ The question anyone judging an entry asks first. Every number it carries appears
 exactly once, but it does not yet carry all of them: **89 and 90 are not placed**,
 and were not when they were written. Whoever places them should correct the count
 below as well; 91 was added to B on `track/testdata-pdfium`, and 92 and 93 to A
-on the sync of 2026-11-21.
+on the sync of 2026-11-21; 94 to F on the re-pull of 2026-12-14.
 
 | | Group | Entries | | What reproducing one takes |
 | --- | --- | --- | ---: | --- |
@@ -71,13 +71,13 @@ on the sync of 2026-11-21.
 | C | fonts | 13, 19, 21, 74 | 4 | **a font file, not a PDF.** A CID-keyed CFF with a sheared FontMatrix in both DICTs, a `uniXXXX` name with no cmap, a scan of the system fonts |
 | D | XMP | 57 | 1 | a malformed XMP packet, which a PDF can carry |
 | E | writing, merging, round trip | 33, 35, 43, 44, 45, 48, 79 | 7 | **write it and read it back.** `/Type /BEAD`, `/Reasons` written as strings and read as names, a merge that mixes the destination into itself |
-| F | the Java API alone | 1, 5, 25, 26, 34, 38, 39, 41, 52, 53, 54, 55, 58, 59, 60, 61, 64 | 17 | **no PDF reaches these.** The caller has to hold the object and call the method |
+| F | the Java API alone | 1, 5, 25, 26, 34, 38, 39, 41, 52, 53, 54, 55, 58, 59, 60, 61, 64, 94 | 18 | **no PDF reaches these.** The caller has to hold the object and call the method |
 | G | the io layer | 2, 7, 47, 62, 65, 66, 67, 68, 69, 70, 71, 72, 73 | 13 | timing, or the life of the process: a lock order, a leaked handle, a swallowed close failure, a read count that is one too many |
 | H | unreachable code | 3, 11, 22, 28, 36, 42, 80, 84 | 8 | **nothing reproduces these.** The defect is that a branch cannot be taken: `/Suspects` cannot be set to true, `KerningTable`'s version 1 arm cannot run, the merge's page-mode branch cannot run |
 | I | a Java test | 4, 46, 78, 81 | 4 | nothing. The library is right and the test is not |
 | J | tools and diagnostics | 75, 76, 77 | 3 | run the command |
 
-So **18 of the 74 this table places are reachable by handing PDFBox a file** —
+So **18 of the 75 this table places are reachable by handing PDFBox a file** —
 A, B and D — and 22 if a font counts. The rest need an API call, a race, or cannot be reached at all.
 
 ### By the shape of the mistake
@@ -89,7 +89,7 @@ Not a partition: an entry can be two shapes at once, and 28 is.
 | a setter and its getter disagree on the type, so nothing round-trips | 43, 44, 54, 55 | 4 |
 | the `-1` a read returns is added to a count | 2, 3, 30 | 3 |
 | fields saved and restored without a `finally`, so a throw leaves the wreckage | 47, 49, 50, 71, 73 | 5 |
-| a null that is never checked | 14, 25, 38, 52, 57, 60, 65, 76 | 8 |
+| a null that is never checked | 14, 25, 38, 52, 57, 60, 65, 76, 94 | 9 |
 | bits and integers: a truncation to 32, a sign extension, a floor called a ceiling, two integers compared in `float` | 1, 19, 28, 74, 85, 93 | 6 |
 | a branch that cannot be taken | 22, 28, 36, 42, 80, 84, 86 | 7 |
 
@@ -2342,14 +2342,11 @@ absent, so the comparison is false and the walk continues. Panicking on
 malformed input, in a library that exists to read malformed input, was the worse
 of the two; the divergence is recorded here and in [`STATUS.md`](STATUS.md).
 
-**Not resolved upstream** PDFBOX-6321 (Apache `69b358c21`, with `0a63aa006` and
-`9663fc153` in the same class) made the comparison null-safe in the sync of
-2026-12-12 — `XmpConstants.X_DEFAULT.equals(...)` rather than the other way
-round — which handles an `xml:lang` whose *value* is null. **The defect this
-entry is about is still there**: `reorganizeAltOrder` still writes
-`it.next().getAttribute(XmpConstants.LANG_NAME).getValue()`, so an alternative
-with no `xml:lang` qualifier at all still raises NullPointerException on the
-`getValue()`. Read out of the merged tree at lines 964 and 972. See
+**Resolved upstream** Apache `e6071ae77`, PDFBOX-6321, in the re-pull of
+2026-12-14. Both dereferences ask whether the qualifier is there first, so an
+alternative with no `xml:lang` no longer raises NullPointerException. The port
+answered the empty string all along; the caller at `XMPSchema.java:1033` still
+dereferences, which is entry 94. See
 [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
 
 **Confidence** high. Read from the two dereferences; `getAttribute` is a map
@@ -4603,3 +4600,36 @@ and the commit's subject names only "gt"/"ge". So the defect is closed for
 
 **Confidence** high. Read from the source; `float` has 24 bits of mantissa and
 an `int` needs 31.
+
+---
+
+## 94. `XMPSchema.setUnqualifiedLanguagePropertyValue` dereferences a missing `xml:lang`
+
+**Where** `xmpbox/src/main/java/org/apache/xmpbox/schema/XMPSchema.java`,
+`setUnqualifiedLanguagePropertyValue`
+
+```java
+if (child.getAttribute(XmpConstants.LANG_NAME).getValue().equals(language))
+```
+
+**What it does** `getAttribute` answers null for an item that carries no
+`xml:lang`, and the loop reaches straight through it. The two readers of the
+same qualifier beside it ask first, at lines 1087 and 1123.
+
+**What correct would be** what those two do: treat an absent qualifier as "not
+this language".
+
+**Why it matters** every multilingual setter goes through this method, so adding
+a language to an `rdf:Alt` whose first item has no `xml:lang` raises
+NullPointerException rather than adding it.
+
+**Where the Go carries it** it does not: `languageOf` in
+`go/xmpbox/schema/xmpschema.go` answers the empty string for an absent
+qualifier. The same divergence entry 52 records.
+
+**Not resolved upstream** Apache `e6071ae77`, PDFBOX-6321, guarded
+`reorganizeAltOrder` — entry 52 — and left this caller alone. See
+[`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
+
+**Confidence** high. Read from the dereference; `getAttribute` is a map lookup
+that answers null for a name it does not hold.
