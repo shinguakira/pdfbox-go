@@ -94,16 +94,7 @@ func (n *Name) Name() string {
 }
 
 // Bytes returns the raw bytes of the name.
-//
-// Port of getBytes(), which returns the internal array directly. Names are
-// interned and shared, so a caller that writes to the returned slice corrupts
-// the name for every holder of it. That hazard exists in Java too — the byte
-// array it hands back is equally shared and mutable — and it is carried over
-// rather than closed, so that the two behave the same. Do not write to this.
 func (n *Name) Bytes() []byte {
-	// Java hands out the array itself, and names are interned, so a caller who
-	// writes through it changes the name for everyone holding it. See
-	// migration/JAVA-BUGS.md 5.
 	return append([]byte(nil), n.nameBytes...)
 }
 
