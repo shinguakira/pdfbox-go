@@ -1280,12 +1280,8 @@ index correctly.
 `from8bit`, which computes the same offset and so panics where Java throws. The
 comment there names this entry.
 
-**Fixed in the Go** `track/java-bug-fixes`, entry 31. `from8bit` writes the row
-at `(y - starty) * width * numComponents`, the destination row and the
-destination stride, which is the offset the entry names and the one the
-subsampled branch below reaches by running an index. The filter-subsampled arm
-is untouched by construction: it sets `startx` and `starty` to 0 and
-`inputWidth` to `width`, so the two expressions are the same there. Tested by
+**Fixed in the Go** `track/java-bug-fixes`, entry 31. `from8bit` runs one
+`destPos` through both branches, as Apache `4a4830b7e` does. Tested by
 `TestFrom8BitRegionLandsOnTheRightRows` in
 `go/pdfbox/pdmodel/graphics/image/javabug31_test.go`, which asks for a
 rectangle away from both edges of an eight by six image and compares every
