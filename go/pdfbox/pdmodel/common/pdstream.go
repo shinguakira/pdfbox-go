@@ -65,9 +65,13 @@ func (s *PDStream) Filters() []*cos.Name {
 	case *cos.Array:
 		names := make([]*cos.Name, 0, value.Size())
 		for i := 0; i < value.Size(); i++ {
-			// Java casts the whole list to List<COSName>, so a non-name entry
-			// only fails when it is read.
-			name, _ := value.GetObject(i).(*cos.Name)
+			// PDFBOX-6321 (Apache f4a6e1163): an entry that is not a name is
+			// left out. Java cast the whole list to List<COSName>, so such an
+			// entry only failed when it was read.
+			name, isName := value.GetObject(i).(*cos.Name)
+			if !isName {
+				continue
+			}
 			names = append(names, name)
 		}
 		return names

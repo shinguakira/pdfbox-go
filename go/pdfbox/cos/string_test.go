@@ -2,7 +2,6 @@ package cos
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -257,10 +256,14 @@ func TestStringObjParseHexOddLength(t *testing.T) {
 	assertBytesEqual(t, []byte{0x41, 0xF0}, s.Bytes())
 }
 
-// TestStringObjParseHexWhitespace pins JAVA-BUGS entry 11. Java computes an
-// offset past the leading whitespace and then indexes from zero anyway, so only
-// trailing whitespace is really skipped; leading whitespace is read as hex
-// digits and rejected. The port carries that.
+// TestStringObjParseHexWhitespace is PDFBOX-6321, Apache 2daf9b1be, in the sync
+// of 2026-12-12 -- the entry that was JAVA-BUGS.md 11.
+//
+// Java computed an offset past the leading whitespace and then indexed from
+// zero anyway, so the spaces themselves were read as hex digits and the string
+// was rejected. Apache now indexes from that offset, so whitespace at either
+// end is skipped and the digits between are the string. Every value below is
+// the Java's as it now stands.
 func TestStringObjParseHexWhitespace(t *testing.T) {
 	// Trailing whitespace is skipped, because it is dropped by shortening the
 	// run rather than by moving the start.
@@ -270,21 +273,22 @@ func TestStringObjParseHexWhitespace(t *testing.T) {
 	}
 	assertBytesEqual(t, []byte{0x41, 0x42}, s.Bytes())
 
-	// Leading whitespace is not. The unused offset shortens the run to four
-	// characters, and the loop then reads the two spaces as a hex pair.
-	if _, err := ParseHexString("  4142  "); !errors.Is(err, ErrInvalidHexString) {
-		t.Errorf("ParseHexString err = %v, want ErrInvalidHexString — see JAVA-BUGS entry 11", err)
+	// Leading whitespace is skipped too, now that the offset is used.
+	leading, err := ParseHexString("  4142  ")
+	if err != nil {
+		t.Fatalf("ParseHexString with leading whitespace: %v", err)
 	}
+	assertBytesEqual(t, []byte{0x41, 0x42}, leading.Bytes())
 
-	// Under force parsing the same input yields the substitution character for
-	// the pair it could not read, rather than an error.
+	// Force parsing has nothing left to substitute for: there is no unreadable
+	// pair any more.
 	ForceParsing = true
 	defer func() { ForceParsing = false }()
 	forced, err := ParseHexString("  4142  ")
 	if err != nil {
 		t.Fatalf("ParseHexString under force parsing: %v", err)
 	}
-	assertBytesEqual(t, []byte{'?', 0x41}, forced.Bytes())
+	assertBytesEqual(t, []byte{0x41, 0x42}, forced.Bytes())
 }
 
 func TestStringObjString(t *testing.T) {

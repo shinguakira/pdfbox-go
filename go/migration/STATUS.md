@@ -2953,9 +2953,10 @@ found is in the two lists below.
 
 ### Deviations from Java
 
-- **`XMPSchema.reorganizeAltOrder` and an alternative with no `xml:lang`.**
-  `languageOf` answers the empty string and the walk continues, where Java
-  raises NullPointerException. JAVA-BUGS.md 52.
+- **`setUnqualifiedLanguagePropertyValue` and an alternative with no
+  `xml:lang`.** `languageOf` answers the empty string and the walk continues,
+  where Java raises NullPointerException. JAVA-BUGS.md 94; Apache closed the
+  same dereference in `reorganizeAltOrder`, JAVA-BUGS.md 52.
 - **`DomXmpParser.parseDescriptionInner` and an undeclared property.** The port
   reports the property as `NoType`; the parse fails either way. JAVA-BUGS.md 57.
 - **Java's null in a setter.** `setTextPropertyValue(name, null)` and its three
