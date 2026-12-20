@@ -2976,8 +2976,8 @@ and all 72 agree now.
 ### Still open
 
 Nothing in this track. Every `TODO` and `FIXME` in the Go is Java's own, carried
-over with it. Two differences are deliberate and pinned by tests, and are
-listed above: the 1582 cutover and the unprefixed property.
+over with it. Four differences are deliberate and pinned by tests; two of them
+are listed above: the 1582 cutover and the unprefixed property.
 
 ## Track `scratchfile` — the five files slice 0 deferred
 

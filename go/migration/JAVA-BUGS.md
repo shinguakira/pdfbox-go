@@ -12,13 +12,13 @@ Where each one stands on both sides, as `fixed`, `partial` or `not`. **Upstream*
 | 2 | fixed `a99998697` PDFBOX-6373 | not | [`RandomAccessReadBuffer.read` adds a `-1` sentinel to its byte count](#2-randomaccessreadbufferread-adds-a--1-sentinel-to-its-byte-count) |
 | 3 | fixed `bcebaa8d3` PDFBOX-6374 | fixed `7431552b6` `9bb8c4573` | `SequenceRandomAccessRead.read` has the same `-1` accumulation |
 | 4 | fixed `0c85e16b3` PDFBOX-6321 | fixed `5ff84720f` | `TestCOSBase.testByteArrays` never checks the lengths |
-| 5 | not | fixed `a43e4ef64` | [`COSName.getBytes` hands out its internal array](#5-cosnamegetbytes-hands-out-its-internal-array) |
+| 5 | fixed `e07c92389` PDFBOX-6178 | fixed `a43e4ef64` | [`COSName.getBytes` hands out its internal array](#5-cosnamegetbytes-hands-out-its-internal-array) |
 | 6 | not | not | [A null key is kept in the cross-reference table](#6-a-null-key-is-kept-in-the-cross-reference-table) |
 | 7 | not | not | [The evicted page buffer is reused while a cursor may still hold it](#7-the-evicted-page-buffer-is-reused-while-a-cursor-may-still-hold-it) |
 | 8 | not | fixed `985fcd51c` `72c82bdce` | [`COSName` parsing drops the `#` on a premature end of input](#8-cosname-parsing-drops-the--on-a-premature-end-of-input) |
 | 9 | not | fixed `809ad9e22` | [A malformed inline image leaves `inlineImageDepth` stuck at 1](#9-a-malformed-inline-image-leaves-inlineimagedepth-stuck-at-1) |
 | 10 | fixed `fe86341c0` PDFBOX-6351 | fixed `7f7becb68` | A truncated inline image loses its last two bytes |
-| 11 | fixed `2daf9b1be` PDFBOX-6321 | not | [`COSString.parseHex` computes a whitespace offset and never uses it](#11-cosstringparsehex-computes-a-whitespace-offset-and-never-uses-it) |
+| 11 | fixed `2daf9b1be` PDFBOX-6321 | fixed `12e3578ec` | [`COSString.parseHex` computes a whitespace offset and never uses it](#11-cosstringparsehex-computes-a-whitespace-offset-and-never-uses-it) |
 | 13 | fixed `d42b84001` PDFBOX-6321 | not | [`GlyphList.loadList` stops at the first stream that is not ready](#13-glyphlistloadlist-stops-at-the-first-stream-that-is-not-ready) |
 | 14 | fixed `5a40de71e` PDFBOX-6321 | fixed `b81338462` `212ce8508` | `PDFontDescriptor.getPanose` dereferences a missing `/Panose` entry |
 | 15 | fixed `fc31cbc95` PDFBOX-6339 | fixed `2a9070e45` `cae9c1247` | `PDFTextStripper.handleDirection` reverses UTF-16 units, breaking any character outside the basic plane |
@@ -80,10 +80,10 @@ Where each one stands on both sides, as `fixed`, `partial` or `not`. **Upstream*
 | 85 | not | fixed `f5d6a8f0b` `9e18e6906` | [`TilingPaint.ceiling` is a floor, and its javadoc says otherwise](#85-tilingpaintceiling-is-a-floor-and-its-javadoc-says-otherwise) |
 | 86 | fixed `2900f597d` PDFBOX-6393 | fixed `0c1ddabf3` `3ac27e167` | `TilingPaintFactory`'s cache cannot hit for an uncoloured pattern, and would throw if it did |
 | 89 | fixed `497956604` PDFBOX-6321 | not | [`PublicKeySecurityHandler` copies a 256-bit key out of a 160-bit digest for an encryption version it does not implement](#89-publickeysecurityhandler-copies-a-256-bit-key-out-of-a-160-bit-digest-for-an-encryption-version-it-does-not-implement) |
-| 90 | fixed `f4a6e1163` PDFBOX-6321 | not | [`PDStream.getFilters` hands back an unresolved reference as a `COSName`](#90-pdstreamgetfilters-hands-back-an-unresolved-reference-as-a-cosname) |
+| 90 | fixed `f4a6e1163` PDFBOX-6321 | fixed `9fa1c2fa4` `bcae8af3e` | [`PDStream.getFilters` hands back an unresolved reference as a `COSName`](#90-pdstreamgetfilters-hands-back-an-unresolved-reference-as-a-cosname) |
 | 91 | not | not | [A type 4 function with too few outputs takes the whole page down, not the shading](#91-a-type-4-function-with-too-few-outputs-takes-the-whole-page-down-not-the-shading) |
 | 92 | fixed `47d20cb71` PDFBOX-6331 | fixed `f99e5f982` | Type 4 `roll` pops past the bottom of the stack when `\|j\|` exceeds `n` |
-| 93 | partial `47d20cb71` PDFBOX-6331 | partial `807fe8863` | Type 4 comparisons compare two integers as `float` |
+| 93 | partial `47d20cb71` PDFBOX-6331 | partial `807fe8863` | [Type 4 comparisons compare two integers as `float`](#93-type-4-comparisons-compare-two-integers-as-float) |
 | 94 | not | not | [`XMPSchema.setUnqualifiedLanguagePropertyValue` dereferences a missing `xml:lang`](#94-xmpschemasetunqualifiedlanguagepropertyvalue-dereferences-a-missing-xmllang) |
 
 ## How to add an entry
@@ -268,7 +268,7 @@ for (int i = 0; i < length; i += 2)
 
 **What correct would be** indexing from `start`: `hex.charAt(start + i)` and `hex.charAt(start + i + 1)`, and likewise `hex.charAt(start + length)` in the uneven-length branch.
 
-**In the Go** kept. `go/pdfbox/cos/string.go`, `ParseHexString`, which computes the offset and indexes from zero regardless; `string_test.go` pins the throwing behaviour. Unobservable. The offset is never read, so no caller can tell the difference and there is nothing a test could assert.
+**In the Go** fixed. `go/pdfbox/cos/string.go`, `ParseHexString`, indexes from `start`, as Apache now does. This entry called the defect unobservable and that was wrong: only the *length* of the leading whitespace was honoured, so a hex string written with leading whitespace parses to different bytes either way. Found while confirming the 2026-12-12 sync entry by entry; see [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
 
 ---
 
@@ -891,7 +891,7 @@ So a document PDFBox will not decode also breaks a caller that only asked what t
 
 **What correct would be** reading each entry with `getObject(i)`, which resolves a reference, in both places — that is what everything else that reads a name out of a COS array does, `PDColorSpace.create` and `PDFont.getSubtype` among them. Refusing an entry that is still not a name belongs in `getFilterList`, where the refusal already is, and `getFilters` should skip it rather than claim it is a name.
 
-**In the Go** carries it. `go/pdfbox/cos/stream.go`, `filterList`, reproduces the refusal as it is written, `Get(i)` and all: the corpus comparison shows the same document failing to decode on both sides, PDFBox with "Forbidden type in filter array: org.apache.pdfbox.cos.COSObject" and the port with "cos: forbidden type in filter array at 0: *cos.Object".
+**In the Go** fixed. `go/pdfbox/cos/stream.go`, `filterList`, dereferences each entry with `GetObject`, and `go/pdfbox/pdmodel/common/pdstream.go`, `Filters`, leaves out an entry that is not a name. Pinned by `go/pdfbox/cos/pdfbox6321filter_test.go`. The port carried the refusal until then, `Get(i)` and all: the corpus comparison showed the same document failing to decode on both sides, PDFBox with "Forbidden type in filter array: org.apache.pdfbox.cos.COSObject" and the port with "cos: forbidden type in filter array at 0: *cos.Object".
 
 `go/pdfbox/pdmodel/common/pdstream.go`, `Filters`, does **not** carry the second half: it reads each entry with `GetObject(i)`, so an indirect `/DCTDecode` answers as `DCTDecode`. A Go slice of `*cos.Name` cannot hold a `*cos.Object` at all — the unchecked cast has no equivalent — and the choice was between answering the name and answering a nil entry that panics when the caller reads it. The port answers the name. Pinned by `TestFiltersResolveAnIndirectName` in `go/pdfbox/pdmodel/common/javabug90_test.go`.
 
@@ -944,6 +944,14 @@ Nothing on that stack catches it. `eval` declares `throws IOException` and every
 It is **not reached on that document**, though, and the reason is a second difference rather than this one: the file's `/Decode` gives the shading's parameter a range of plus and minus `FLT_MAX`, and the port's mesh paints no pixel at all for it, so the function is never asked and the page comes out white where PDFBox's is lost. Evaluating the function directly, on the same document, raises the same error on both sides -- measured with a scratch harness over object `6 0`. So what is untested is the carry: no document is yet known whose mesh the port paints *and* whose function is short, which is what it would take to see the port take a page down the way the Java does.
 
 **Upstream** not fixed. PDFBOX-6320 (`7611f9329`, 2026-11-19), in the sync of 2026-11-21, wrapped `instructions.execute(context)` in a catch for `EmptyStackException` and `ClassCastException` and rethrows them as `IOException` — the answer this entry asks for, two statements above the throw it is about. The `IllegalStateException` for too few output values is untouched and still unchecked, so the page is still lost. The Go is now behind on the two upstream did catch: `Eval` calls `Execute` with no `recover`, and the stack panics with `type4: pop from an empty stack` and `type4: the value is not a number`. Both are Go-side work — [`tasks/update-sync-original-update.md`](tasks/update-sync-original-update.md).
+
+---
+
+## 93. Type 4 comparisons compare two integers as `float`
+
+**In the Go** partly fixed. `go/pdfbox/pdmodel/common/function/type4/relationaloperators.go`: `eq`, `ne`, `ge`, `gt` and `le` compare as `float64`, and `lt` still narrows both operands to `float32`. Two integers that differ above 2^24 are not less than one another there, where `gt` can tell them apart. Said at `ltCompare`.
+
+**Upstream** partly fixed. `47d20cb71` (PDFBOX-6331) moved `Ge`, `Gt` and `Le` onto `doubleValue()` and left `Lt` on `floatValue()`, so the Java in this tree still narrows that one arm.
 
 ---
 
