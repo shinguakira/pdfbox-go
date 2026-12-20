@@ -90,7 +90,7 @@ Where each one stands on both sides, as `fixed`, `partial` or `not`. **Upstream*
 
 **Keep the numbering stable.** Do not renumber, compact or reorder: the task files, the commit messages and the comments in the Go all cite an entry by its number.
 
-**Seventeen numbers are missing**: 12, 16, 17, 18, 20, 23, 24, 27, 29, 32, 37, 40, 56, 82, 83, 87 and 88. Apache fixed all seventeen, the sync of 2026-11-21 brought the fixes in, and the entries were removed from this file on 2026-11-21 on the repository owner's instruction. The numbers are **not reused**: the Go still cites every one of them, in a comment at the site or in the name of a test file, and so do [`STATUS.md`](STATUS.md), [`TESTDATA.md`](TESTDATA.md) and the task files. What each one was, with the Apache commit and the issue, is in the commit that removed them and in [`tasks/update-sync-original-update.md`](tasks/update-sync-original-update.md).
+**Seventeen numbers are missing**: 12, 16, 17, 18, 20, 23, 24, 27, 29, 32, 37, 40, 56, 82, 83, 87 and 88. Apache fixed all seventeen, the sync of 2026-11-21 brought the fixes in, and the entries were removed from this file on 2026-11-21 on the repository owner's instruction. The numbers are **not reused**: the Go still cites every one of them, in a comment at the site or in the name of a test file. What each one was, with the Apache commit and the issue, is in the commit that removed them and in [`tasks/update-sync-original-update.md`](tasks/update-sync-original-update.md).
 
 ## How they group
 
@@ -195,7 +195,7 @@ protected boolean removeEldestEntry(Map.Entry<Long, ByteBuffer> eldest) {
 
 **What correct would be** allocate a fresh buffer, or make sure no cursor can hold an evicted page.
 
-**In the Go** not carried. `go/pdfio/bufferedfile.go` does not reuse evicted buffers; Go's garbage collector makes the optimisation pointless. This is a deliberate deviation recorded in `STATUS.md`, not an oversight.
+**In the Go** not carried. `go/pdfio/bufferedfile.go` does not reuse evicted buffers; Go's garbage collector makes the optimisation pointless. This is a deliberate deviation, not an oversight.
 
 ---
 
@@ -414,7 +414,7 @@ So a caller that reads the form and then asks for it again with `null`, wanting 
 
 **What correct would be** A getter that does not mutate, with the repair on a method that says it repairs. The shape is deliberate — it is what makes PDFBox read broken forms out of the box — so this is surprising behaviour rather than a mistake, and it is recorded for the reader who finds a document changed by a call that looked like a read.
 
-**In the Go** kept. `go/pdfbox/pdmodel/interactive/form/catalogacroform.go`, `AcroFormOfCatalog`, applies the same fixup and mutates the same way — **but only when the program has linked `pdmodel/fixup`**, which is a divergence of the port rather than of the Java and is recorded under slice 8 in [`STATUS.md`](STATUS.md). "Correct" is a judgement. `getAcroForm()` repairs the document it is asked to read, and its own javadoc says so; a getter that mutates is a design smell rather than a defect, and every caller in both trees is written against the repair having happened. `getAcroForm(null)` is already the way to read without it.
+**In the Go** kept. `go/pdfbox/pdmodel/interactive/form/catalogacroform.go`, `AcroFormOfCatalog`, applies the same fixup and mutates the same way — **but only when the program has linked `pdmodel/fixup`**, which is a divergence of the port rather than of the Java. "Correct" is a judgement. `getAcroForm()` repairs the document it is asked to read, and its own javadoc says so; a getter that mutates is a design smell rather than a defect, and every caller in both trees is written against the repair having happened. `getAcroForm(null)` is already the way to read without it.
 
 ---
 
@@ -469,7 +469,7 @@ if (xdefault.getAttribute(XmpConstants.LANG_NAME).getValue().equals(XmpConstants
 
 **What correct would be** treating a missing qualifier as "not the default language", which is what every other reader of an alternative does.
 
-**In the Go** not carried, quite: `languageOf` in `go/xmpbox/schema/xmpschema.go` answers the empty string where the qualifier is absent, so the comparison is false and the walk continues. Panicking on malformed input, in a library that exists to read malformed input, was the worse of the two; the divergence is recorded here and in [`STATUS.md`](STATUS.md).
+**In the Go** not carried, quite: `languageOf` in `go/xmpbox/schema/xmpschema.go` answers the empty string where the qualifier is absent, so the comparison is false and the walk continues. Panicking on malformed input, in a library that exists to read malformed input, was the worse of the two; the divergence is recorded here.
 
 ---
 
@@ -488,7 +488,7 @@ PropertyType ptype = tm.getStructuredPropMapping(dtype.type()).getPropertyType(n
 
 **What correct would be** the treatment `createProperty` gives the same null: report it in strict mode, and fall back to text in lenient mode.
 
-**In the Go** not carried, quite: `go/xmpbox/xml/domxmpparser.go`, `parseDescriptionInner`, reports the property as `NoType` instead. The parse fails either way, which is the observable behaviour; a panic out of a parser handed malformed input was the worse of the two. Recorded here and in [`STATUS.md`](STATUS.md).
+**In the Go** not carried, quite: `go/xmpbox/xml/domxmpparser.go`, `parseDescriptionInner`, reports the property as `NoType` instead. The parse fails either way, which is the observable behaviour; a panic out of a parser handed malformed input was the worse of the two.
 
 ---
 
@@ -559,7 +559,7 @@ for (AbstractField tmp : seq.getContainer().getAllProperties())
 
 **What correct would be** `date.equals(((DateType) tmp).getValue())`, which is the same comparison with the operands the other way round, or a null check.
 
-**In the Go** not carried: `go/xmpbox/schema/xmpschema.go`, `RemoveUnqualifiedSequenceDateValue`, passes over an element that holds no date. A panic in a remover, over a shape the same module produces from a legal document, was the worse of the two; the divergence is recorded here and in [`STATUS.md`](STATUS.md).
+**In the Go** not carried: `go/xmpbox/schema/xmpschema.go`, `RemoveUnqualifiedSequenceDateValue`, passes over an element that holds no date. A panic in a remover, over a shape the same module produces from a legal document, was the worse of the two; the divergence is recorded here.
 
 ---
 
@@ -605,7 +605,7 @@ The private copy constructor it calls begins `mappedByteBuffer = parent.mappedBy
 
 **What correct would be** `checkClosed()` as the first line, which is exactly what the sibling `RandomAccessReadBufferedFile.createView` does.
 
-**In the Go** not carried: `go/pdfio/mappedfile.go`, `CreateView`, calls `checkClosed` and answers `ErrClosed`, which is what the sibling answers and what every other method on a closed `MappedFile` answers. The alternative was a nil dereference — a panic — for a caller error the rest of the package reports cleanly. Said where it is, in [`STATUS.md`](STATUS.md), and pinned by `TestMappedFileViewOfAClosedSource`.
+**In the Go** not carried: `go/pdfio/mappedfile.go`, `CreateView`, calls `checkClosed` and answers `ErrClosed`, which is what the sibling answers and what every other method on a closed `MappedFile` answers. The alternative was a nil dereference — a panic — for a caller error the rest of the package reports cleanly. Said where it is, and pinned by `TestMappedFileViewOfAClosedSource`.
 
 ---
 
@@ -630,7 +630,7 @@ The check is made against the argument and the filter is applied afterwards, so 
 
 **What correct would be** checking `readerList` after the filter, which is the list the constructor actually goes on to use.
 
-**In the Go** not carried: `go/pdfio/sequenceread.go`, `NewSequenceRead`, checks after filtering as well and answers "empty list". An index panic for an input the constructor already has an error for was the worse of the two. Said where it is and in [`STATUS.md`](STATUS.md).
+**In the Go** not carried: `go/pdfio/sequenceread.go`, `NewSequenceRead`, checks after filtering as well and answers "empty list". An index panic for an input the constructor already has an error for was the worse of the two. Said where it is.
 
 ---
 
@@ -654,7 +654,7 @@ Nothing catches. The first source whose `close` fails ends the loop, so the sour
 
 **What correct would be** closing all of them and reporting the first failure afterwards — what `IOUtils.closeAndLogException` in the same package exists for.
 
-**In the Go** not carried: `go/pdfio/sequenceread.go`, `SequenceRead.Close`, closes every source, keeps the first error and marks itself closed. Leaking handles to reproduce a `finally` that Java does not have was the worse of the two. Said where it is and in [`STATUS.md`](STATUS.md).
+**In the Go** not carried: `go/pdfio/sequenceread.go`, `SequenceRead.Close`, closes every source, keeps the first error and marks itself closed. Leaking handles to reproduce a `finally` that Java does not have was the worse of the two. Said where it is.
 
 ---
 
@@ -679,7 +679,7 @@ The channel is opened and then the constructor throws without closing it. No obj
 
 **What correct would be** closing the channel on the way out, or asking `Files.size(path)` before opening anything.
 
-**In the Go** not carried: `go/pdfio/mappedfile.go`, `NewMappedFile`, stats the file and refuses before anything is opened or mapped, which is also the order Java means to be in — it wants the size first and only opens the channel because that is how it asks. Nothing is left open to leak. Said where it is and in [`STATUS.md`](STATUS.md).
+**In the Go** not carried: `go/pdfio/mappedfile.go`, `NewMappedFile`, stats the file and refuses before anything is opened or mapped, which is also the order Java means to be in — it wants the size first and only opens the channel because that is how it asks. Nothing is left open to leak. Said where it is.
 
 ---
 
@@ -815,7 +815,7 @@ A tile that measures 3.9 device pixels across is rasterized 3 pixels wide and th
 
 **In the Go** fixed. `go/pdfbox/rendering/raster/tiling.go`, `tilingCeiling`, which computed `int(math.Ceil(num*1e5) / 1e5)` -- the same two steps -- with the comment saying it is not a ceiling and why it was written that way. `tilingCeiling` rounds up at the fifth decimal place and then takes the **ceiling** rather than the truncation, which is the reading that satisfies both sentences of the javadoc: 3.9 becomes 4, and a width that should have been whole and came out as 2.999999999 stays 3 rather than buying an extra pixel from a float error. Tested by `TestTilingCeilingRoundsUp` in `go/pdfbox/rendering/raster/javabug85_test.go`, which keeps the Java's answer beside each corrected one; `TestTilingCeilingIsAFloor` in `tiling_test.go` used to assert the defect and is gone, with a line there saying where its values went.
 
-What it costs is that a tiling pattern no longer matches PDFBox pixel for pixel where its tile does not land on whole pixels: a tile of one resolution cannot agree with one of another, whatever is done with it afterwards. `testdata/patternscale.pdf` is that case and `TestAScaledTilingPatternRendersAsThePortMeansTo` pins it. The pixel counts for that page — as merged, with this fix reverted, and what is left over that is not this fix — are in [`STATUS.md`](STATUS.md).
+What it costs is that a tiling pattern no longer matches PDFBox pixel for pixel where its tile does not land on whole pixels: a tile of one resolution cannot agree with one of another, whatever is done with it afterwards. `testdata/patternscale.pdf` is that case and `TestAScaledTilingPatternRendersAsThePortMeansTo` pins it. The pixel counts for that page — as merged, with this fix reverted, and what is left over that is not this fix — are measured on `track/raster`.
 
 ---
 
