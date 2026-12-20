@@ -617,7 +617,9 @@ whitespace was honoured, so `"  4142  "` was refused as an invalid hex string â€
 and came back as `?` 0x41 under force parsing â€” where the Java answers 0x41
 0x42. `ParseHexString` indexes from the offset it computes now, as Apache does,
 and `TestStringObjParseHexWhitespace` in `go/pdfbox/cos/string_test.go` holds
-the Java's values. See
+the Java's values. Apache `bb486c911`, PDFBOX-6425, in the re-pull of
+2026-12-18, closed the uneven-length branch too, which `2daf9b1be` had left
+indexing from zero. See
 [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
 
 **Confidence** high. The offset is plainly computed and plainly not used, and
@@ -1005,6 +1007,9 @@ a defect fix.
 **Resolved upstream** Apache `7d88f6910`, PDFBOX-6380, in the sync of
 2026-12-12. The switch reads `case 0x00010000` where it read `case 1`, which is
 the value the version read actually produces, so the Apple branch is reachable.
+`0f2b62142` does the same to the second switch, `KerningSubtable.read`, and
+`a20220a1b` fills `readSubtable1` with a skeleton that reads the Apple subtable
+header and seeks to the next subtable, leaving the kerning values as TODO.
 **The port does not carry the fix**: `go/fontbox/ttf/kerning.go` still switches
 on `1`, so it skips a version 1.0 kerning table that the Java now reads. See
 [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
@@ -2646,8 +2651,7 @@ argument is ignored.
 **Resolved upstream** Apache `0b491ff3b`, PDFBOX-6379, in the sync of
 2026-12-12. The method passes its argument on, as
 `namespaces.forEach((namespace, prefix) -> pdfAExt.addNamespace(namespace,
-prefix))`, which also answers the question this entry left open: the key is the
-namespace and the value is the prefix. **The port does not carry the fix**:
+prefix))`. **The port does not carry the fix**:
 `go/xmpbox/xmpmetadata_schemas.go` still drops the map. See
 [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
 
