@@ -2,17 +2,91 @@
 
 Defects and surprising behaviour noticed in the Java source during the port. The file exists so that a reader who later finds the Go behaving oddly can see whether the Java does the same thing, on purpose — and, where the two now differ, why.
 
-Every entry carries an **In the Go** line, which is the record of what the port did while it was a port, and opens with the verdict [`track/java-bug-fixes`](tasks/track-java-bug-fixes.md) reached — `fixed.`, `kept.`, `not carried` or `carries it.`. Why nothing was fixed while the port was being written is in [`conventions/java-to-go.md`](conventions/java-to-go.md); the rules of that branch, its triage columns and the shape an entry takes after a fix are in its task file.
+## The entries
 
-An entry Apache has since fixed gains an **Upstream** line that opens `fixed.` and names the commit, the issue and the sync that brought it in. The entry stays: it is the record of what the port carried, and `track/java-bug-fixes` may have fixed it first. Two syncs have closed any — [`tasks/track-upstream-sync.md`](tasks/track-upstream-sync.md) for 2026-09-07 and [`tasks/update-sync-original-update.md`](tasks/update-sync-original-update.md) for 2026-11-21. Where a sync changed the quoted site and left the defect, the entry says that instead, in an **Upstream** line that opens `not fixed.`. Where an entry is fixed on both sides, those two lines are all it keeps: the Go commits and the Apache issue number, with the explanation left in the commits.
+Where each one stands on both sides, as `fixed`, `partial` or `not`. **Upstream** carries Apache's commit and issue where it is fixed; **Go** the commits from [`track/java-bug-fixes`](tasks/track-java-bug-fixes.md).
 
-**Do not report any of this upstream.** See [`BRANCHING.md`](BRANCHING.md).
+| # | Upstream | Go | Entry |
+| ---: | --- | --- | --- |
+| 1 | fixed `12c792f81` PDFBOX-6349 | fixed `2d30b2fe9` `4333f60dc` | `COSInteger.equals` truncates to 32 bits |
+| 2 | fixed `a99998697` PDFBOX-6373 | not | [`RandomAccessReadBuffer.read` adds a `-1` sentinel to its byte count](#2-randomaccessreadbufferread-adds-a--1-sentinel-to-its-byte-count) |
+| 3 | fixed `bcebaa8d3` PDFBOX-6374 | fixed `7431552b6` `9bb8c4573` | `SequenceRandomAccessRead.read` has the same `-1` accumulation |
+| 4 | fixed `0c85e16b3` PDFBOX-6321 | fixed `5ff84720f` | `TestCOSBase.testByteArrays` never checks the lengths |
+| 5 | not | fixed `a43e4ef64` | [`COSName.getBytes` hands out its internal array](#5-cosnamegetbytes-hands-out-its-internal-array) |
+| 6 | not | not | [A null key is kept in the cross-reference table](#6-a-null-key-is-kept-in-the-cross-reference-table) |
+| 7 | not | not | [The evicted page buffer is reused while a cursor may still hold it](#7-the-evicted-page-buffer-is-reused-while-a-cursor-may-still-hold-it) |
+| 8 | not | fixed `985fcd51c` `72c82bdce` | [`COSName` parsing drops the `#` on a premature end of input](#8-cosname-parsing-drops-the--on-a-premature-end-of-input) |
+| 9 | not | fixed `809ad9e22` | [A malformed inline image leaves `inlineImageDepth` stuck at 1](#9-a-malformed-inline-image-leaves-inlineimagedepth-stuck-at-1) |
+| 10 | fixed `fe86341c0` PDFBOX-6351 | fixed `7f7becb68` | A truncated inline image loses its last two bytes |
+| 11 | fixed `2daf9b1be` PDFBOX-6321 | not | [`COSString.parseHex` computes a whitespace offset and never uses it](#11-cosstringparsehex-computes-a-whitespace-offset-and-never-uses-it) |
+| 13 | fixed `d42b84001` PDFBOX-6321 | not | [`GlyphList.loadList` stops at the first stream that is not ready](#13-glyphlistloadlist-stops-at-the-first-stream-that-is-not-ready) |
+| 14 | fixed `5a40de71e` PDFBOX-6321 | fixed `b81338462` `212ce8508` | `PDFontDescriptor.getPanose` dereferences a missing `/Panose` entry |
+| 15 | fixed `fc31cbc95` PDFBOX-6339 | fixed `2a9070e45` `cae9c1247` | `PDFTextStripper.handleDirection` reverses UTF-16 units, breaking any character outside the basic plane |
+| 19 | fixed `83b642891` PDFBOX-6321 | fixed `b47d5bbf9` `d41feeec9` | `FileSystemFontProvider.writeFontInfo` sign-extends a Panose byte before hex |
+| 21 | fixed `f6fa6a794` PDFBOX-6321 | fixed `875a26c90` `ae17e61a6` | `FileSystemFontProvider.createFSIgnored` builds an entry with a null parent |
+| 22 | fixed `7d88f6910` PDFBOX-6380 | not | [`KerningTable.read` can never take its version 1 branch](#22-kerningtableread-can-never-take-its-version-1-branch) |
+| 25 | fixed `f6ad7dd2d` PDFBOX-6321 | fixed `0434768ef` | `PDEncryption.getRecipientsLength` dereferences a missing /Recipients |
+| 26 | fixed `10e7f2d30` PDFBOX-6321 | fixed `98674c3b1` `272b326e2` | `SecurityHandlerFactory.registerHandler` does not refuse a duplicate policy |
+| 28 | fixed `0bd3f90b3` PDFBOX-6321 | fixed `f5ca5e2ef` | `LZWFilter.findPatternCode` returns a negative code for a high byte |
+| 30 | fixed `17f3c2a0b` PDFBOX-6321 | fixed `b67121988` `4c89d5f62` | `ASCIIHexFilter` adds -1 for a digit that is not hexadecimal |
+| 31 | fixed `4a4830b7e` PDFBOX-6359 | fixed `21c950cfa` `5018105d6` | `SampledImageReader.from8bit` writes a region to the wrong rows |
+| 33 | fixed `bdb38ff89` PDFBOX-6321 | fixed `80f16e003` `e5bc417c2` `237463062` | `ToUnicodeWriter.allowDestinationRange` checks only one of its two strings |
+| 34 | fixed `ad2ce932c` PDFBOX-6321 | fixed `386db40a5` `5302ef308` | `PageExtractor.extract` throws where its own javadoc promises a blank document |
+| 35 | fixed `cd9b59894` PDFBOX-6321 | fixed `af905188e` `c597b54b5` `52b1b2143` | `COSName.BEAD` is `"BEAD"`, and the specification says `/Bead` |
+| 36 | fixed `0a5d1f640` PDFBOX-6321 | fixed `10f54c0a9` | `PDWindowsLaunchParams.setOperation` writes the wrong key |
+| 38 | fixed `d404dd774` PDFBOX-5660 | fixed `adcd0d011` | `PDUserAttributeObject` reads `/P` without checking it is there |
+| 39 | fixed `e35b841ec` PDFBOX-6321 | fixed `b9f5a68c2` | `PDStructureNode.insertBefore` inserts at -1 when the reference kid is not found |
+| 41 | fixed `786ce9cd1` PDFBOX-6321 | fixed `5d1bb7a43` | `PDFourColours` pads a short array to five entries |
+| 42 | fixed `0de716285` PDFBOX-6321 | not | [`StandardStructureTypes.types` collects itself](#42-standardstructuretypestypes-collects-itself) |
+| 43 | fixed `89418302e` PDFBOX-6321 | fixed `c5cdf023e` `6ddd81efb` | `PDSeedValue` writes strings into `/Reasons` and `/LegalAttestation` and reads them back as names |
+| 44 | fixed `07ff82739` PDFBOX-6321 | fixed `a03d11715` `732665e92` | `FDFAnnotationFreeText.getRotation` reads a string that `setRotation` wrote as an integer |
+| 45 | fixed `b5d67412e` PDFBOX-6321 | fixed `5f17be6fb` | `FDFDictionary.getPages` reads the array with `get` rather than `getObject` |
+| 46 | fixed `e2fa53f33` PDFBOX-6321 | fixed `1b2b1e1bc` | `PDStreamTest` builds its stop filters from `COSName.toString()` |
+| 47 | fixed `bffe3172c` PDFBOX-6321 | not | [`SignatureOptions.close` loses the first of two close failures](#47-signatureoptionsclose-loses-the-first-of-two-close-failures) |
+| 48 | not | not | [`PDDocumentCatalog.getAcroForm()` changes the document it is asked to read](#48-pddocumentcataloggetacroform-changes-the-document-it-is-asked-to-read) |
+| 49 | fixed `b4fa2456d` PDFBOX-6321 | fixed `fc1dd054a` | `PageDrawer.drawTilingPattern` restores nothing when the pattern stream fails |
+| 50 | fixed `4575810bc` PDFBOX-6321 | fixed `e9d935eb2` | `PageDrawer.showAnnotation` leaves the page rotated when an annotation fails |
+| 51 | not | fixed `de70d9377` | [`PDColorSpace.create` drops the resources when it builds a pattern's underlying colour space](#51-pdcolorspacecreate-drops-the-resources-when-it-builds-a-patterns-underlying-colour-space) |
+| 52 | fixed `e6071ae77` PDFBOX-6321 | not | [`XMPSchema.reorganizeAltOrder` dereferences a missing `xml:lang`](#52-xmpschemareorganizealtorder-dereferences-a-missing-xmllang) |
+| 53 | fixed `672b3701d` PDFBOX-6378 | fixed `871e3f1a1` | `XMPSchema.merge` stops at the first value both schemas already have |
+| 54 | fixed `509ca9e05` PDFBOX-6321 | fixed `e140bf495` | `TiffSchema.setArtist` stores a type its own getter cannot see |
+| 55 | fixed `de96a618a` PDFBOX-6321 | fixed `456752d4a` | `XMPMediaManagementSchema.addVersions` writes the wrong kind of array |
+| 57 | fixed `6609e9856` PDFBOX-6321 | not | [`DomXmpParser.parseDescriptionInner` reaches through a null type](#57-domxmpparserparsedescriptioninner-reaches-through-a-null-type) |
+| 58 | fixed `0b491ff3b` PDFBOX-6379 | not | [`XMPMetadata.createAndAddPDFAExtensionSchemaWithNS` ignores its argument](#58-xmpmetadatacreateandaddpdfaextensionschemawithns-ignores-its-argument) |
+| 59 | not | not | [`XmpSerializer` cannot write a property whose element had no prefix](#59-xmpserializer-cannot-write-a-property-whose-element-had-no-prefix) |
+| 60 | fixed `0a63aa006` PDFBOX-6321 | not | [`XMPSchema.removeUnqualifiedSequenceDateValue` dereferences an empty date](#60-xmpschemaremoveunqualifiedsequencedatevalue-dereferences-an-empty-date) |
+| 61 | fixed `9663fc153` PDFBOX-6321 | fixed `1218696b0` `a15df80e0` | `XMPSchema.getUnqualifiedSequenceDateValueList` puts nulls in the list |
+| 62 | fixed `61b340846` PDFBOX-6371 | fixed `21e0b2ef7` | `ScratchFile.markPagesAsFree` walks to `count` rather than `off + count` |
+| 63 | fixed `ae5f353fb` PDFBOX-6321 | fixed `77df96a13` | `PDPage.getContentsForStreamParsing` skips the predictor |
+| 64 | fixed `ee936434a` PDFBOX-6387 | not | [`MemoryUsageSetting.setupMixed`'s javadoc names two equivalences, and neither holds](#64-memoryusagesettingsetupmixeds-javadoc-names-two-equivalences-and-neither-holds) |
+| 65 | fixed `a70cf8d9c` PDFBOX-6321 | not | [`RandomAccessReadMemoryMappedFile.createView` checks nothing and reaches through the released buffer](#65-randomaccessreadmemorymappedfilecreateview-checks-nothing-and-reaches-through-the-released-buffer) |
+| 66 | fixed `efa454ee0` PDFBOX-6372 | fixed `e6c61a64d` | `ScratchFile` takes its two locks in both orders, and deadlocks |
+| 67 | fixed `486f6bb85` PDFBOX-6321 | fixed `28fb68e44` `8a16257cb` | `RandomAccessReadView.rewind` checks nothing, and reads outside the view |
+| 68 | fixed `1f3087ce7` PDFBOX-6321 | fixed `2b0a0860b` | The default `available()` has no lower bound, and answers a negative count |
+| 69 | fixed `ffe276a18` PDFBOX-6389 | fixed `6d3d5f3bd` | A write at an exact chunk boundary lands on the first byte of the chunk |
+| 70 | not | not | [`SequenceRandomAccessRead` checks its list is not empty before emptying it](#70-sequencerandomaccessread-checks-its-list-is-not-empty-before-emptying-it) |
+| 71 | fixed `f085c3c44` PDFBOX-6321 | not | [`SequenceRandomAccessRead.close` leaks every source after the first failure](#71-sequencerandomaccessreadclose-leaks-every-source-after-the-first-failure) |
+| 72 | fixed `efa454ee0` PDFBOX-6372 | fixed `4e7f0d705` | `ScratchFile.close` walks the buffer list without the lock the list has |
+| 73 | fixed `fd54bdb30` PDFBOX-6321 | not | [`RandomAccessReadMemoryMappedFile` leaks its channel on a file it refuses](#73-randomaccessreadmemorymappedfile-leaks-its-channel-on-a-file-it-refuses) |
+| 74 | fixed `96763c138` PDFBOX-6321 | fixed `863322826` `d1c78c469` `10aca79ac` | `TrueTypeEmbedder.getTag` indexes its alphabet with a negative remainder |
+| 75 | fixed `b2e9c2f66` PDFBOX-6321 | fixed `14e19e1af` `1d62badf4` | `ExportXFDF` reports "this PDF does not contain a form" and exits 0 |
+| 76 | fixed `12eead10a` PDFBOX-6321 | fixed `973f6227f` `1d62badf4` | `ImportXFDF` raises NullPointerException on a document with no form |
+| 77 | fixed `c4ea34d55` PDFBOX-4951 | fixed `0497b3925` | `GlyphLayoutProcessorAwt.checkMissingGlyphs` prints half a surrogate pair |
+| 78 | not | not | [`GlyphLayoutDIN91379.pdf` was rendered from a string the test no longer has](#78-glyphlayoutdin91379pdf-was-rendered-from-a-string-the-test-no-longer-has) |
+| 79 | fixed `936f6c6b1` PDFBOX-6375 | fixed `7ceea7e31` `b697fa6c8` | `Encrypt` adds one recipient object N times, so only the last `-certFile` survives |
+| 80 | fixed `d1c3d968e` PDFBOX-6321 | not | [`TIFFUtil.updateMetadata` looks for the IFD in a node it has just built](#80-tiffutilupdatemetadata-looks-for-the-ifd-in-a-node-it-has-just-built) |
+| 81 | not | not | [The BMP resolution `TestImageIOUtils` asserts is written only by a test-scope dependency](#81-the-bmp-resolution-testimageioutils-asserts-is-written-only-by-a-test-scope-dependency) |
+| 84 | fixed `34a40df9b` PDFBOX-6321 | fixed `6563340e8` `745e719e4` | `PDFMergerUtility` never merges the page mode, because the branch that would cannot run |
+| 85 | not | fixed `f5d6a8f0b` `9e18e6906` | [`TilingPaint.ceiling` is a floor, and its javadoc says otherwise](#85-tilingpaintceiling-is-a-floor-and-its-javadoc-says-otherwise) |
+| 86 | fixed `2900f597d` PDFBOX-6393 | fixed `0c1ddabf3` `3ac27e167` | `TilingPaintFactory`'s cache cannot hit for an uncoloured pattern, and would throw if it did |
+| 89 | fixed `497956604` PDFBOX-6321 | not | [`PublicKeySecurityHandler` copies a 256-bit key out of a 160-bit digest for an encryption version it does not implement](#89-publickeysecurityhandler-copies-a-256-bit-key-out-of-a-160-bit-digest-for-an-encryption-version-it-does-not-implement) |
+| 90 | fixed `f4a6e1163` PDFBOX-6321 | not | [`PDStream.getFilters` hands back an unresolved reference as a `COSName`](#90-pdstreamgetfilters-hands-back-an-unresolved-reference-as-a-cosname) |
+| 91 | not | not | [A type 4 function with too few outputs takes the whole page down, not the shading](#91-a-type-4-function-with-too-few-outputs-takes-the-whole-page-down-not-the-shading) |
+| 92 | fixed `47d20cb71` PDFBOX-6331 | fixed `f99e5f982` | Type 4 `roll` pops past the bottom of the stack when `\|j\|` exceeds `n` |
+| 93 | partial `47d20cb71` PDFBOX-6331 | partial `807fe8863` | Type 4 comparisons compare two integers as `float` |
+| 94 | not | not | [`XMPSchema.setUnqualifiedLanguagePropertyValue` dereferences a missing `xml:lang`](#94-xmpschemasetunqualifiedlanguagepropertyvalue-dereferences-a-missing-xmllang) |
 
 ## How to add an entry
-
-One entry per defect, with: where it is, what the Java does, what correct would be, and what the Go does.
-
-Add the entry when you port the code, not later. The point at which you are reading the Java closely enough to notice is the only point at which it is cheap to write down.
 
 **Keep the numbering stable.** Do not renumber, compact or reorder: the task files, the commit messages and the comments in the Go all cite an entry by its number.
 
@@ -20,11 +94,9 @@ Add the entry when you port the code, not later. The point at which you are read
 
 ## How they group
 
-The numbered list below is in the order the defects were found, which is the order the port went in, and that order says nothing about what any of them takes to reach or how much it costs. This is the second index.
-
 ### By what it takes to reproduce one
 
-The question anyone judging an entry asks first. Every number it carries appears exactly once, but it does not yet carry all of them: **89 and 90 are not placed**, and were not when they were written. Whoever places them should correct the count below as well; 91 was added to B on `track/testdata-pdfium`, and 92 and 93 to A on the sync of 2026-11-21; 94 to F on the re-pull of 2026-12-14.
+The question anyone judging an entry asks first. Every number it carries appears exactly once, but it does not yet carry all of them: **89 and 90 are not placed**, and were not when they were written.
 
 | | Group | Entries | | What reproducing one takes |
 | --- | --- | --- | ---: | --- |
@@ -39,8 +111,6 @@ The question anyone judging an entry asks first. Every number it carries appears
 | I | a Java test | 4, 46, 78, 81 | 4 | nothing. The library is right and the test is not |
 | J | tools and diagnostics | 75, 76, 77 | 3 | run the command |
 
-So **18 of the 75 this table places are reachable by handing PDFBox a file** — A, B and D — and 22 if a font counts. The rest need an API call, a race, or cannot be reached at all.
-
 ### By the shape of the mistake
 
 Not a partition: an entry can be two shapes at once, and 28 is.
@@ -53,22 +123,6 @@ Not a partition: an entry can be two shapes at once, and 28 is.
 | a null that is never checked | 14, 25, 38, 52, 57, 60, 65, 76, 94 | 9 |
 | bits and integers: a truncation to 32, a sign extension, a floor called a ceiling, two integers compared in `float` | 1, 19, 28, 74, 85, 93 | 6 |
 | a branch that cannot be taken | 22, 28, 36, 42, 80, 84, 86 | 7 |
-
-Every shape here repeats across files that have nothing to do with each other, which is the argument that they are mistakes rather than decisions: the same `-1` accumulation is written out three times, in three packages, by three people. Two more shapes had one entry each — a guard the class already carried and was not applied on every path, and a guard that stopped one short at `< 0` — and went with the entries named below.
-
-### Two things the grouping shows
-
-**Group B has no test upstream that could go red**, because PDFBox has no rendering test — see [`STATUS.md`](STATUS.md) under `track/raster`. 85 and 86 were found by running the JDK as a reference implementation and comparing pixels.
-
-**Group C is CI-dependent for two of its four.** 19 and 21 are in `FileSystemFontProvider`, which walks the fonts installed on the machine. What reproduces them depends on what is installed.
-
----
-
-## 1. `COSInteger.equals` truncates to 32 bits
-
-**In the Go** fixed. 2d30b2fe9 4333f60dc
-
-**Upstream** fixed. PDFBOX-6349
 
 ---
 
@@ -88,25 +142,7 @@ while (bytesRead < length && available() > 0)
 
 **What correct would be** stop when `readRemainingBytes` returns a non-positive value.
 
-**In the Go** kept. `go/pdfio/readbuffer.go`, `ReadBuffer.Read`. `track/java-bug-fixes`: unobservable. `readFromChunk` answers -1 in exactly two cases -- the cursor is past the end, or the chunk is spent -- and the loop that would add it checks `remaining() > 0` and moves to the next chunk before every call, so neither can happen there. A `ReadBuffer` owns its own bytes, so nothing can tell it there are more than it has; entry 3 is the same arithmetic and **is** reachable, because a view can. See its **In the Go**, and `TestSequenceReadCannotAccumulateMinusOne` in `go/pdfio/javabugfixes_test.go` for the case that stays correct here.
-
-**Upstream** fixed. Apache `a99998697`, PDFBOX-6373, in the sync of 2026-12-12. The read no longer adds a -1 to its byte count. The Go was already fixed on `track/java-bug-fixes`; whether Apache landed on the same answer is not checked here. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
-
----
-
-## 3. `SequenceRandomAccessRead.read` has the same `-1` accumulation
-
-**In the Go** fixed. 7431552b6 9bb8c4573
-
-**Upstream** fixed. PDFBOX-6374
-
----
-
-## 4. `TestCOSBase.testByteArrays` never checks the lengths
-
-**In the Go** fixed. 5ff84720f
-
-**Upstream** fixed. PDFBOX-6321
+**In the Go** kept. `go/pdfio/readbuffer.go`, `ReadBuffer.Read`. Unobservable. `readFromChunk` answers -1 in exactly two cases -- the cursor is past the end, or the chunk is spent -- and the loop that would add it checks `remaining() > 0` and moves to the next chunk before every call, so neither can happen there. A `ReadBuffer` owns its own bytes, so nothing can tell it there are more than it has; entry 3 is the same arithmetic and **is** reachable, because a view can. See `TestSequenceReadCannotAccumulateMinusOne` in `go/pdfio/javabugfixes_test.go` for the case that stays correct here.
 
 ---
 
@@ -118,7 +154,7 @@ while (bytesRead < length && available() > 0)
 
 **What correct would be** return a copy, or document the array as read-only.
 
-**In the Go** fixed. `go/pdfbox/cos/name.go`, `Name.Bytes`. `track/java-bug-fixes`, entry 5. `Name.Bytes` answers a copy. Names are interned, so the array Java hands out is shared by every holder of that name and a caller who writes through it renames all of them. Nothing in either tree does, and `Bytes` has no caller inside the port, so the copy costs nothing. Tested by `TestNameBytesIsACopy` in `go/pdfbox/cos/javabugfixes_test.go`.
+**In the Go** fixed. `go/pdfbox/cos/name.go`, `Name.Bytes`. `Name.Bytes` answers a copy. Names are interned, so the array Java hands out is shared by every holder of that name and a caller who writes through it renames all of them. Nothing in either tree does, and `Bytes` has no caller inside the port, so the copy costs nothing. Tested by `TestNameBytesIsACopy` in `go/pdfbox/cos/javabugfixes_test.go`.
 
 **Not a defect — this entry is wrong.** `getBytes` returns `Arrays.copyOf(nameBytes, nameBytes.length)`, and has since Apache `e07c92389` (PDFBOX-6178, PDFBOX-4076, 2026-03-19), which predates this fork's snapshot of the Java. So no state of the Java this repository has ever held hands out the internal array, and there was nothing for the port to carry: `Name.Bytes` answering a copy matches the Java rather than diverging from it. Found while confirming the 2026-12-12 sync entry by entry. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
 
@@ -132,7 +168,7 @@ while (bytesRead < length && available() > 0)
 
 **What correct would be** reject the key where it enters, since a key that cannot be looked up or resolved carries no information.
 
-**In the Go** kept. `go/pdfbox/cos/document.go`, `AddXRefTable`, which keeps a nil key in a separate field so `XRefTable` still returns it. `track/java-bug-fixes`: "correct" is a judgement. A parser that drops what it cannot key may lose an object that could still be recovered, and one that keeps it may key on null. There is no correct to fix *to*, only a choice between two behaviours, and that choice belongs to whoever is reading damaged files.
+**In the Go** kept. `go/pdfbox/cos/document.go`, `AddXRefTable`, which keeps a nil key in a separate field so `XRefTable` still returns it. "Correct" is a judgement. A parser that drops what it cannot key may lose an object that could still be recovered, and one that keeps it may key on null. There is no correct to fix *to*, only a choice between two behaviours, and that choice belongs to whoever is reading damaged files.
 
 **Upstream** not fixed. The sync of 2026-11-21 rewrote this table and left the null in it: PDFBOX-6268 (`c11132642`, 2026-09-21) replaced the `HashMap` field with an `XrefTable` subclass that indexes its keys so the stored instance can be found, and `addXRefTable` is still `xrefTable.putAll(xrefTableValues)` with nothing asked of the keys. The entry's open question — whether keeping a null key is deliberate — is not answered, but the table has now been rewritten once with the null still allowed.
 
@@ -179,7 +215,7 @@ if (ch2 == -1 || ch1 == -1) {
 
 **What correct would be** consistent with the branch below it, which does `buffer.write(ch)` before continuing.
 
-**In the Go** fixed. `go/pdfbox/pdfparser/objectparser.go`, `ParseCOSName`. `track/java-bug-fixes`, entry 8. `ParseCOSName` writes the `#`, and the digit it had if there was one, before it breaks: `/A#2` at the end of input parses as `A#2` where the Java answers `A`. That is what the branch below it already does for a malformed escape, and what a `#` not followed by two hex digits is. Tested by `TestParseCOSNameKeepsAPrematureHash` in `go/pdfbox/pdfparser/javabugfixes_test.go`; the `/A#2` case of `TestParseCOSName` asserted the Java's answer and now asserts this one.
+**In the Go** fixed. `go/pdfbox/pdfparser/objectparser.go`, `ParseCOSName`. `ParseCOSName` writes the `#`, and the digit it had if there was one, before it breaks: `/A#2` at the end of input parses as `A#2` where the Java answers `A`. That is what the branch below it already does for a malformed escape, and what a `#` not followed by two hex digits is. Tested by `TestParseCOSNameKeepsAPrematureHash` in `go/pdfbox/pdfparser/javabugfixes_test.go`; the `/A#2` case of `TestParseCOSName` asserted the Java's answer and now asserts this one.
 
 ---
 
@@ -206,15 +242,7 @@ else
 
 **What correct would be** decrementing unconditionally once the `BI` handling is over, or tracking the depth with try/finally, so that one broken image does not poison the images after it.
 
-**In the Go** fixed. `go/pdfbox/pdfparser/streamtokenparser.go`, `parseBeginInlineImage` — the decrement is inside the same `if`. `track/java-bug-fixes`, entry 9. The decrement moved out of the branch that handles a complete inline image, so it runs however the image ended. The counter guards against a `BI` nested inside a `BI` (PDFBOX-6038) and a malformed one has ended either way; Java leaves it at 1 and refuses every later `BI` in the stream. Tested by `TestMalformedInlineImageDoesNotBlockTheNextOne` in `go/pdfbox/pdfparser/javabug9_test.go`, over a `BI` whose dictionary ends in a string rather than an `ID`.
-
----
-
-## 10. A truncated inline image loses its last two bytes
-
-**In the Go** fixed. 7f7becb68
-
-**Upstream** fixed. PDFBOX-6351
+**In the Go** fixed. `go/pdfbox/pdfparser/streamtokenparser.go`, `parseBeginInlineImage` — the decrement is inside the same `if`. The decrement moved out of the branch that handles a complete inline image, so it runs however the image ended. The counter guards against a `BI` nested inside a `BI` (PDFBOX-6038) and a malformed one has ended either way; Java leaves it at 1 and refuses every later `BI` in the stream. Tested by `TestMalformedInlineImageDoesNotBlockTheNextOne` in `go/pdfbox/pdfparser/javabug9_test.go`, over a `BI` whose dictionary ends in a string rather than an `ID`.
 
 ---
 
@@ -240,9 +268,7 @@ for (int i = 0; i < length; i += 2)
 
 **What correct would be** indexing from `start`: `hex.charAt(start + i)` and `hex.charAt(start + i + 1)`, and likewise `hex.charAt(start + length)` in the uneven-length branch.
 
-**In the Go** kept. `go/pdfbox/cos/string.go`, `ParseHexString`, which computes the offset and indexes from zero regardless; `string_test.go` pins the throwing behaviour. `track/java-bug-fixes`: unobservable. The offset is never read, so no caller can tell the difference and there is nothing a test could assert.
-
-**Upstream** fixed. Apache `2daf9b1be`, PDFBOX-6321, in the sync of 2026-12-12. The loop reads `hex.charAt(start + i)`, so the offset it computed is the offset it uses. **The `kept.` judgement above was wrong**: the defect is observable, not unobservable. Only the *length* of the leading whitespace was honoured, so `"  4142  "` was refused as an invalid hex string — and came back as `?` 0x41 under force parsing — where the Java answers 0x41 0x42. `ParseHexString` indexes from the offset it computes now, as Apache does, and `TestStringObjParseHexWhitespace` in `go/pdfbox/cos/string_test.go` holds the Java's values. Apache `bb486c911`, PDFBOX-6425, in the re-pull of 2026-12-18, closed the uneven-length branch too, which `2daf9b1be` had left indexing from zero. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
+**In the Go** kept. `go/pdfbox/cos/string.go`, `ParseHexString`, which computes the offset and indexes from zero regardless; `string_test.go` pins the throwing behaviour. Unobservable. The offset is never read, so no caller can tell the difference and there is nothing a test could assert.
 
 ---
 
@@ -269,35 +295,7 @@ while ((line = in.readLine()) != null)
 
 **In the Go** not carried, and cannot: Go has no `ready()`, and there is nothing to emulate it with -- a `bufio.Scanner` reads to end of input. `go/pdfbox/pdmodel/font/encoding/glyphlist.go`, `loadList`, therefore reads the whole stream. For every input this library actually passes -- the embedded files -- the two behave identically.
 
-**Upstream** fixed. Apache `d42b84001`, PDFBOX-6321, in the sync of 2026-12-12. `ready()` is gone from the load, so a stream that is not ready no longer ends the list. The port never carried it and could not: Go has no `ready()`, so `loadList` reads the whole stream already, which is what the Java now does. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
-
 ---
-
-## 14. `PDFontDescriptor.getPanose` dereferences a missing `/Panose` entry
-
-**In the Go** fixed. b81338462 212ce8508
-
-**Upstream** fixed. PDFBOX-6321
-
----
-
-## 15. `PDFTextStripper.handleDirection` reverses UTF-16 units, breaking any character outside the basic plane
-
-**In the Go** fixed. 2a9070e45 cae9c1247
-
-**Upstream** fixed. PDFBOX-6339
-
-## 19. `FileSystemFontProvider.writeFontInfo` sign-extends a Panose byte before hex
-
-**In the Go** fixed. b47d5bbf9 d41feeec9
-
-**Upstream** fixed. PDFBOX-6321
-
-## 21. `FileSystemFontProvider.createFSIgnored` builds an entry with a null parent
-
-**In the Go** fixed. 875a26c90 ae17e61a6
-
-**Upstream** fixed. PDFBOX-6321
 
 ## 22. `KerningTable.read` can never take its version 1 branch
 
@@ -333,91 +331,9 @@ Then `case 1` asks for the *decimal* 1. By that point the version is either 0 or
 
 **What correct would be** `case 0x10000`.
 
-**In the Go** kept. `go/fontbox/ttf/kerning.go`, which switches on `1` with a comment saying so. The port also narrows the count to a signed 32-bit int, as Java's cast does, so that the two would behave the same if the branch were ever reached — without the narrowing a Go `int` stays positive and the count is used to size an allocation. `track/java-bug-fixes`: fixing it is new functionality. Making the dead branch live means implementing the version 1 kerning subtables, which neither tree has. That is a port task with a specification behind it, not a defect fix.
-
-**Upstream** fixed. Apache `7d88f6910`, PDFBOX-6380, in the sync of 2026-12-12. The switch reads `case 0x00010000` where it read `case 1`, which is the value the version read actually produces, so the Apple branch is reachable. `0f2b62142` does the same to the second switch, `KerningSubtable.read`, and `a20220a1b` fills `readSubtable1` with a skeleton that reads the Apple subtable header and seeks to the next subtable, leaving the kerning values as TODO. **The port does not carry the fix**: `go/fontbox/ttf/kerning.go` still switches on `1`, so it skips a version 1.0 kerning table that the Java now reads. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
-
-## 25. `PDEncryption.getRecipientsLength` dereferences a missing /Recipients
-
-**In the Go** fixed. 0434768ef
-
-**Upstream** fixed. PDFBOX-6321
-
-## 26. `SecurityHandlerFactory.registerHandler` does not refuse a duplicate policy
-
-**In the Go** fixed. 98674c3b1 272b326e2
-
-**Upstream** fixed. PDFBOX-6321
-
-## 28. `LZWFilter.findPatternCode` returns a negative code for a high byte
-
-**In the Go** fixed. f5ca5e2ef
-
-**Upstream** fixed. PDFBOX-6321
-
-## 30. `ASCIIHexFilter` adds -1 for a digit that is not hexadecimal
-
-**In the Go** fixed. b67121988 4c89d5f62
-
-**Upstream** not fixed. PDFBOX-6330
-
-**Upstream** fixed. PDFBOX-6321
-
-## 31. `SampledImageReader.from8bit` writes a region to the wrong rows
-
-**In the Go** fixed. 21c950cfa 5018105d6
-
-**Upstream** fixed. PDFBOX-6359
-
-## 33. `ToUnicodeWriter.allowDestinationRange` checks only one of its two strings
-
-**In the Go** fixed. 80f16e003 e5bc417c2 237463062
-
-**Upstream** fixed. PDFBOX-6321
+**In the Go** kept. `go/fontbox/ttf/kerning.go`, which switches on `1` with a comment saying so. The port also narrows the count to a signed 32-bit int, as Java's cast does, so that the two would behave the same if the branch were ever reached — without the narrowing a Go `int` stays positive and the count is used to size an allocation. Fixing it is new functionality. Making the dead branch live means implementing the version 1 kerning subtables, which neither tree has. That is a port task with a specification behind it, not a defect fix.
 
 ---
-
-## 34. `PageExtractor.extract` throws where its own javadoc promises a blank document
-
-**In the Go** fixed. 386db40a5 5302ef308
-
-**Upstream** fixed. PDFBOX-6321
-
----
-
-## 35. `COSName.BEAD` is `"BEAD"`, and the specification says `/Bead`
-
-**In the Go** fixed. af905188e c597b54b5 52b1b2143
-
-**Upstream** fixed. PDFBOX-6321
-
----
-
-## 36. `PDWindowsLaunchParams.setOperation` writes the wrong key
-
-**In the Go** fixed. 10f54c0a9
-
-**Upstream** fixed. PDFBOX-6321
-
----
-
-## 38. `PDUserAttributeObject` reads `/P` without checking it is there
-
-**In the Go** fixed. adcd0d011
-
-**Upstream** fixed. PDFBOX-5660
-
-## 39. `PDStructureNode.insertBefore` inserts at -1 when the reference kid is not found
-
-**In the Go** fixed. b9f5a68c2
-
-**Upstream** fixed. PDFBOX-6321
-
-## 41. `PDFourColours` pads a short array to five entries
-
-**In the Go** fixed. 5d1bb7a43
-
-**Upstream** fixed. PDFBOX-6321
 
 ## 42. `StandardStructureTypes.types` collects itself
 
@@ -444,40 +360,6 @@ static
 **What correct would be** The loop wants the `String` constants, so it has to skip anything that is not one --- a `field.getType() == String.class` test, or naming the constants outright.
 
 **In the Go** not carried: Go has no reflection over constants, so there is nothing to enumerate and nothing that could pick itself up. `go/pdfbox/pdmodel/documentinterchange/taggedpdf/standardstructuretypes.go` names the forty-seven types and sorts them, and the comment above `Types` says that the self-referential entry is left out and why. Carrying it would mean inventing an entry whose content Java does not define either.
-
-**Upstream** fixed. Apache `0de716285`, PDFBOX-6321, in the sync of 2026-12-12. The reflection filters on `field.getType() == String.class`, so the set no longer collects itself. The port never carried it: Go has no reflection over constants, so its list names the types directly and nothing could pick itself up. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
-
----
-
-## 43. `PDSeedValue` writes strings into `/Reasons` and `/LegalAttestation` and reads them back as names
-
-**In the Go** fixed. c5cdf023e 6ddd81efb
-
-**Upstream** fixed. PDFBOX-6321
-
----
-
-## 44. `FDFAnnotationFreeText.getRotation` reads a string that `setRotation` wrote as an integer
-
-**In the Go** fixed. a03d11715 732665e92
-
-**Upstream** fixed. PDFBOX-6321
-
----
-
-## 45. `FDFDictionary.getPages` reads the array with `get` rather than `getObject`
-
-**In the Go** fixed. 5f17be6fb
-
-**Upstream** fixed. PDFBOX-6321
-
----
-
-## 46. `PDStreamTest` builds its stop filters from `COSName.toString()`
-
-**In the Go** fixed. 1b2b1e1bc
-
-**Upstream** fixed. PDFBOX-6321
 
 ---
 
@@ -511,8 +393,6 @@ public void close() throws IOException
 
 **In the Go** not carried. `go/pdfbox/pdmodel/interactive/digitalsignature/signing.go`, `Close`, keeps the first error and closes both, which is the convention every other `Close` in the port follows and which is what the Java would do if it used its own helper. This is a deliberate divergence, left as it stands.
 
-**Upstream** fixed. Apache `bffe3172c`, PDFBOX-6321, in the sync of 2026-12-12. The second close failure no longer swallows the first. The port never carried it — `Close` keeps the first error and closes both — so Apache has arrived at the answer the port already had. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
-
 ---
 
 ## 48. `PDDocumentCatalog.getAcroForm()` changes the document it is asked to read
@@ -534,23 +414,7 @@ So a caller that reads the form and then asks for it again with `null`, wanting 
 
 **What correct would be** A getter that does not mutate, with the repair on a method that says it repairs. The shape is deliberate — it is what makes PDFBox read broken forms out of the box — so this is surprising behaviour rather than a mistake, and it is recorded for the reader who finds a document changed by a call that looked like a read.
 
-**In the Go** kept. `go/pdfbox/pdmodel/interactive/form/catalogacroform.go`, `AcroFormOfCatalog`, applies the same fixup and mutates the same way — **but only when the program has linked `pdmodel/fixup`**, which is a divergence of the port rather than of the Java and is recorded under slice 8 in [`STATUS.md`](STATUS.md). `track/java-bug-fixes`: "correct" is a judgement. `getAcroForm()` repairs the document it is asked to read, and its own javadoc says so; a getter that mutates is a design smell rather than a defect, and every caller in both trees is written against the repair having happened. `getAcroForm(null)` is already the way to read without it.
-
----
-
-## 49. `PageDrawer.drawTilingPattern` restores nothing when the pattern stream fails
-
-**In the Go** fixed. fc1dd054a
-
-**Upstream** fixed. PDFBOX-6321
-
----
-
-## 50. `PageDrawer.showAnnotation` leaves the page rotated when an annotation fails
-
-**In the Go** fixed. e9d935eb2
-
-**Upstream** fixed. PDFBOX-6321
+**In the Go** kept. `go/pdfbox/pdmodel/interactive/form/catalogacroform.go`, `AcroFormOfCatalog`, applies the same fixup and mutates the same way — **but only when the program has linked `pdmodel/fixup`**, which is a divergence of the port rather than of the Java and is recorded under slice 8 in [`STATUS.md`](STATUS.md). "Correct" is a judgement. `getAcroForm()` repairs the document it is asked to read, and its own javadoc says so; a getter that mutates is a design smell rather than a defect, and every caller in both trees is written against the repair having happened. `getAcroForm(null)` is already the way to read without it.
 
 ---
 
@@ -580,7 +444,7 @@ What it costs: `[/Pattern /DeviceRGB]` works, because a device name needs no res
 
 **What correct would be** `PDColorSpace.create(array.get(1), resources, wasDefault)`, as the three sibling recursions do.
 
-**In the Go** fixed. `go/pdfbox/pdmodel/graphics/color/create.go`, the `cos.Pattern` case of `createFromArray`, calls the one-argument `Create` and says why above the line. `track/java-bug-fixes`, entry 51. The `/Pattern` arm builds its underlying colour space with `CreateWithResources(array.Get(1), resources, wasDefault)`, the three-argument form the indexed, separation and DeviceN recursions beside it already use, so `[/Pattern /CS1]` resolves `/CS1` through the resources the `PDPattern` on the same line is given. Tested by `TestPatternResolvesItsUnderlyingSpaceThroughTheResources` in `go/pdfbox/pdmodel/graphics/pattern/javabug51_test.go` — the test lives in the `pattern` package because `PDPattern` does — with `TestPatternWithAnInlineUnderlyingSpaceIsUnchanged` beside it for the shape that already worked.
+**In the Go** fixed. `go/pdfbox/pdmodel/graphics/color/create.go`, the `cos.Pattern` case of `createFromArray`, calls the one-argument `Create` and says why above the line. The `/Pattern` arm builds its underlying colour space with `CreateWithResources(array.Get(1), resources, wasDefault)`, the three-argument form the indexed, separation and DeviceN recursions beside it already use, so `[/Pattern /CS1]` resolves `/CS1` through the resources the `PDPattern` on the same line is given. Tested by `TestPatternResolvesItsUnderlyingSpaceThroughTheResources` in `go/pdfbox/pdmodel/graphics/pattern/javabug51_test.go` — the test lives in the `pattern` package because `PDPattern` does — with `TestPatternWithAnInlineUnderlyingSpaceIsUnchanged` beside it for the shape that already worked.
 
 ---
 
@@ -607,32 +471,6 @@ if (xdefault.getAttribute(XmpConstants.LANG_NAME).getValue().equals(XmpConstants
 
 **In the Go** not carried, quite: `languageOf` in `go/xmpbox/schema/xmpschema.go` answers the empty string where the qualifier is absent, so the comparison is false and the walk continues. Panicking on malformed input, in a library that exists to read malformed input, was the worse of the two; the divergence is recorded here and in [`STATUS.md`](STATUS.md).
 
-**Upstream** fixed. Apache `e6071ae77`, PDFBOX-6321, in the re-pull of 2026-12-14. Both dereferences ask whether the qualifier is there first, so an alternative with no `xml:lang` no longer raises NullPointerException. The port answered the empty string all along; the caller at `XMPSchema.java:1033` still dereferences, which is entry 94. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
-
----
-
-## 53. `XMPSchema.merge` stops at the first value both schemas already have
-
-**In the Go** fixed. 871e3f1a1
-
-**Upstream** fixed. PDFBOX-6378
-
----
-
-## 54. `TiffSchema.setArtist` stores a type its own getter cannot see
-
-**In the Go** fixed. e140bf495
-
-**Upstream** fixed. PDFBOX-6321
-
----
-
-## 55. `XMPMediaManagementSchema.addVersions` writes the wrong kind of array
-
-**In the Go** fixed. 456752d4a
-
-**Upstream** fixed. PDFBOX-6321
-
 ---
 
 ## 57. `DomXmpParser.parseDescriptionInner` reaches through a null type
@@ -651,8 +489,6 @@ PropertyType ptype = tm.getStructuredPropMapping(dtype.type()).getPropertyType(n
 **What correct would be** the treatment `createProperty` gives the same null: report it in strict mode, and fall back to text in lenient mode.
 
 **In the Go** not carried, quite: `go/xmpbox/xml/domxmpparser.go`, `parseDescriptionInner`, reports the property as `NoType` instead. The parse fails either way, which is the observable behaviour; a panic out of a parser handed malformed input was the worse of the two. Recorded here and in [`STATUS.md`](STATUS.md).
-
-**Upstream** fixed. Apache `6609e9856`, PDFBOX-6321, in the sync of 2026-12-12. A property with no definition raises `XmpParsingException(NoType)` instead of being dereferenced through null. The port never carried it -- `parseDescriptionInner` already reported the property as `NoType` -- so Apache has arrived at the answer the port already had. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
 
 ---
 
@@ -677,9 +513,7 @@ The javadoc says "This PDFAExtension is created with specified list of namespace
 
 **What correct would be** either declaring the namespaces on the schema and checking the extension namespace is among them, or deleting the method.
 
-**In the Go** kept. `go/xmpbox/xmpmetadata_schemas.go`, `CreateAndAddPDFAExtensionSchemaWithNS`, which takes the map, ignores it and says so. `track/java-bug-fixes`: "correct" is a judgement, and the entry's own two answers are why. One is to delete a public method, which is an API decision and not a defect fix. The other needs the map read, and nothing in either tree says which way it runs: `Map<String, String> namespaces` appears exactly once in xmpbox, in this signature, with no caller, no test and no sibling to take the convention from — so whether the keys are prefixes and the values URIs, or the reverse, is a guess, and so is what "declaring the namespaces on the schema" writes. Guessing would turn a call that today answers a working schema into one that can fail, on invented rules. The method keeps Java's behaviour and its comment says the argument is ignored.
-
-**Upstream** fixed. Apache `0b491ff3b`, PDFBOX-6379, in the sync of 2026-12-12. The method passes its argument on, as `namespaces.forEach((namespace, prefix) -> pdfAExt.addNamespace(namespace, prefix))`. **The port does not carry the fix**: `go/xmpbox/xmpmetadata_schemas.go` still drops the map. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
+**In the Go** kept. `go/xmpbox/xmpmetadata_schemas.go`, `CreateAndAddPDFAExtensionSchemaWithNS`, which takes the map, ignores it and says so. "Correct" is a judgement, and the entry's own two answers are why. One is to delete a public method, which is an API decision and not a defect fix. The other needs the map read, and nothing in either tree says which way it runs: `Map<String, String> namespaces` appears exactly once in xmpbox, in this signature, with no caller, no test and no sibling to take the convention from — so whether the keys are prefixes and the values URIs, or the reverse, is a guess, and so is what "declaring the namespaces on the schema" writes. Guessing would turn a call that today answers a working schema into one that can fail, on invented rules. The method keeps Java's behaviour and its comment says the argument is ignored.
 
 ---
 
@@ -727,32 +561,6 @@ for (AbstractField tmp : seq.getContainer().getAllProperties())
 
 **In the Go** not carried: `go/xmpbox/schema/xmpschema.go`, `RemoveUnqualifiedSequenceDateValue`, passes over an element that holds no date. A panic in a remover, over a shape the same module produces from a legal document, was the worse of the two; the divergence is recorded here and in [`STATUS.md`](STATUS.md).
 
-**Upstream** fixed. Apache `0a63aa006`, PDFBOX-6321, in the sync of 2026-12-12. The empty date is no longer dereferenced. The port never carried it: `RemoveUnqualifiedSequenceDateValue` passes over an element that holds no date, which is what the Java now does. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
-
----
-
-## 61. `XMPSchema.getUnqualifiedSequenceDateValueList` puts nulls in the list
-
-**In the Go** fixed. 1218696b0 a15df80e0
-
-**Upstream** fixed. PDFBOX-6321
-
----
-
-## 62. `ScratchFile.markPagesAsFree` walks to `count` rather than `off + count`
-
-**In the Go** fixed. 21e0b2ef7
-
-**Upstream** fixed. PDFBOX-6371
-
----
-
-## 63. `PDPage.getContentsForStreamParsing` skips the predictor
-
-**In the Go** fixed. 77df96a13
-
-**Upstream** fixed. PDFBOX-6321
-
 ---
 
 ## 64. `MemoryUsageSetting.setupMixed`'s javadoc names two equivalences, and neither holds
@@ -774,9 +582,7 @@ Neither claim survives the private constructor.
 
 **What correct would be** the javadoc saying what these setups do rather than naming another setup they are not equal to, or `setupMixed` delegating to the setup it names.
 
-**In the Go** kept. `go/pdfio/memoryusagesetting.go`, `newMemoryUsageSetting`, is the same arithmetic, and `SetupMixed` says the two claims are false rather than repeating them. `TestMemoryUsageSettingSetupMethods` in `go/pdfio/memoryusagesetting_test.go` holds the four settings apart. `track/java-bug-fixes`: "correct" is a judgement, and half of it is already done. The defect is in a javadoc, not in arithmetic: the private constructor does exactly what it means to, and the two claims about it are what is untrue. Of the entry's two corrects, the first — documentation that says what these setups do rather than naming a setup they are not equal to — is what `SetupMixed`'s comment in `go/pdfio/memoryusagesetting.go` already says. The second, delegating so the claims become true, changes what four public getters answer for two public setups, on the strength of a sentence. What this branch adds is the check: `TestMixedIsNotMainMemoryOnly` and `TestMixedOfZeroIsNotTempFileOnly` in `go/pdfio/javabug64_test.go` hold the four settings apart with the values measured off the running Java, so the record above is testable rather than asserted.
-
-**Upstream** fixed. Apache `ee936434a`, PDFBOX-6387, in the sync of 2026-12-12. `setupMixed` answers `setupMainMemoryOnly()` for -1 and `setupTempFileOnly()` for 0, so both equivalences its javadoc names now hold -- the implementation was moved to the javadoc rather than the javadoc to the implementation. **The port does not carry the fix**: `go/pdfio/memoryusagesetting.go`, `SetupMixedMax`, still builds a mixed setting for either value. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
+**In the Go** kept. `go/pdfio/memoryusagesetting.go`, `newMemoryUsageSetting`, is the same arithmetic, and `SetupMixed` says the two claims are false rather than repeating them. `TestMemoryUsageSettingSetupMethods` in `go/pdfio/memoryusagesetting_test.go` holds the four settings apart. "Correct" is a judgement, and half of it is already done. The defect is in a javadoc, not in arithmetic: the private constructor does exactly what it means to, and the two claims about it are what is untrue. Of the entry's two corrects, the first — documentation that says what these setups do rather than naming a setup they are not equal to — is what `SetupMixed`'s comment in `go/pdfio/memoryusagesetting.go` already says. The second, delegating so the claims become true, changes what four public getters answer for two public setups, on the strength of a sentence. What this branch adds is the check: `TestMixedIsNotMainMemoryOnly` and `TestMixedOfZeroIsNotTempFileOnly` in `go/pdfio/javabug64_test.go` hold the four settings apart with the values measured off the running Java, so the record above is testable rather than asserted.
 
 ---
 
@@ -800,40 +606,6 @@ The private copy constructor it calls begins `mappedByteBuffer = parent.mappedBy
 **What correct would be** `checkClosed()` as the first line, which is exactly what the sibling `RandomAccessReadBufferedFile.createView` does.
 
 **In the Go** not carried: `go/pdfio/mappedfile.go`, `CreateView`, calls `checkClosed` and answers `ErrClosed`, which is what the sibling answers and what every other method on a closed `MappedFile` answers. The alternative was a nil dereference — a panic — for a caller error the rest of the package reports cleanly. Said where it is, in [`STATUS.md`](STATUS.md), and pinned by `TestMappedFileViewOfAClosedSource`.
-
-**Upstream** fixed. Apache `a70cf8d9c`, PDFBOX-6321, in the sync of 2026-12-12. `createView` calls `checkClosed()` first and declares `throws IOException`, which is what the sibling does. The port never carried it -- `CreateView` answers `ErrClosed` -- so Apache has arrived at the answer the port already had. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
-
----
-
-## 66. `ScratchFile` takes its two locks in both orders, and deadlocks
-
-**In the Go** fixed. e6c61a64d
-
-**Upstream** fixed. PDFBOX-6372
-
----
-
-## 67. `RandomAccessReadView.rewind` checks nothing, and reads outside the view
-
-**In the Go** fixed. 28fb68e44 8a16257cb
-
-**Upstream** fixed. PDFBOX-6321
-
----
-
-## 68. The default `available()` has no lower bound, and answers a negative count
-
-**In the Go** fixed. 2b0a0860b
-
-**Upstream** fixed. PDFBOX-6321
-
----
-
-## 69. A write at an exact chunk boundary lands on the first byte of the chunk
-
-**In the Go** fixed. 6d3d5f3bd
-
-**Upstream** fixed. PDFBOX-6389
 
 ---
 
@@ -884,16 +656,6 @@ Nothing catches. The first source whose `close` fails ends the loop, so the sour
 
 **In the Go** not carried: `go/pdfio/sequenceread.go`, `SequenceRead.Close`, closes every source, keeps the first error and marks itself closed. Leaking handles to reproduce a `finally` that Java does not have was the worse of the two. Said where it is and in [`STATUS.md`](STATUS.md).
 
-**Upstream** fixed. Apache `f085c3c44`, PDFBOX-6321, in the sync of 2026-12-12. Every source is closed and the failures are logged, so one failure no longer leaks the rest. The port never carried it — `SequenceRead.Close` closes every source and keeps the first error — so Apache has arrived at the answer the port already had. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
-
----
-
-## 72. `ScratchFile.close` walks the buffer list without the lock the list has
-
-**In the Go** fixed. 4e7f0d705
-
-**Upstream** fixed. PDFBOX-6372
-
 ---
 
 ## 73. `RandomAccessReadMemoryMappedFile` leaks its channel on a file it refuses
@@ -919,37 +681,7 @@ The channel is opened and then the constructor throws without closing it. No obj
 
 **In the Go** not carried: `go/pdfio/mappedfile.go`, `NewMappedFile`, stats the file and refuses before anything is opened or mapped, which is also the order Java means to be in — it wants the size first and only opens the channel because that is how it asks. Nothing is left open to leak. Said where it is and in [`STATUS.md`](STATUS.md).
 
-**Upstream** fixed. Apache `fd54bdb30`, PDFBOX-6321, in the sync of 2026-12-12. The channel is not leaked on a file the reader refuses; `65a245ba4` finished it and `a70cf8d9c` added the closed-input check and a test. The port never carried it: `NewMappedFile` refuses the file before anything is opened or mapped, so there was never a channel to leak. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
-
 ---
-
-## 74. `TrueTypeEmbedder.getTag` indexes its alphabet with a negative remainder
-
-**In the Go** fixed. 863322826 d1c78c469 10aca79ac
-
-**Upstream** fixed. PDFBOX-6321
-
----
-
-## 75. `ExportXFDF` reports "this PDF does not contain a form" and exits 0
-
-**In the Go** fixed. 14e19e1af 1d62badf4
-
-**Upstream** fixed. PDFBOX-6321
-
----
-
-## 76. `ImportXFDF` raises NullPointerException on a document with no form
-
-**In the Go** fixed. 973f6227f 1d62badf4
-
-**Upstream** fixed. PDFBOX-6321
-
-## 77. `GlyphLayoutProcessorAwt.checkMissingGlyphs` prints half a surrogate pair
-
-**In the Go** fixed. 0497b3925
-
-**Upstream** fixed. PDFBOX-4951
 
 ## 78. `GlyphLayoutDIN91379.pdf` was rendered from a string the test no longer has
 
@@ -963,11 +695,7 @@ The channel is opened and then the constructor throws without closing it. No obj
 
 **In the Go** not carried: there is nothing to carry. It is recorded because a Go test does compare against that PDF and had to be told to ignore it. `go/pdfbox/glyphlayout/reference_test.go`, `movingFields`, drops a trailing space glyph from both sides, and says why.
 
-## 79. `Encrypt` adds one recipient object N times, so only the last `-certFile` survives
-
-**In the Go** fixed. 7ceea7e31 b697fa6c8
-
-**Upstream** fixed. PDFBOX-6375
+---
 
 ## 80. `TIFFUtil.updateMetadata` looks for the IFD in a node it has just built
 
@@ -996,7 +724,7 @@ else
 
 **In the Go** not carried, and it cannot: `go/tools/imageio/tiff.go` writes the directory itself rather than merging into a plugin's metadata tree, so there is no tree to read and no branch to leave dead. The five fields `updateMetadata` adds -- XResolution, YResolution, ResolutionUnit, RowsPerStrip, Software, plus PhotometricInterpretation for a bitonal image -- are all written, which is the whole of what the method achieves.
 
-**Upstream** fixed. Apache `d1c3d968e`, PDFBOX-6321, in the sync of 2026-12-12. The existing metadata is used instead of a node built on the spot, so the IFD is where it is looked for. The port never carried it and could not: `go/tools/imageio/tiff.go` writes the directory itself rather than merging into a plugin's metadata tree. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
+---
 
 ## 81. The BMP resolution `TestImageIOUtils` asserts is written only by a test-scope dependency
 
@@ -1042,14 +770,6 @@ JAI Image I/O Tools registers a BMP writer of its own whose metadata is writable
 
 **In the Go** not carried. `go/tools/imageio/bmp.go` writes the pixels per metre into the header always, which is what the Java's test asserts and what its writer loop is reaching for. There is no plugin registry in Go and so no writer whose metadata is read-only; the port is the JAI-present behaviour, and `TestWriteImageFormats` asserts the resolution for BMP because the Java test does.
 
-## 84. `PDFMergerUtility` never merges the page mode, because the branch that would cannot run
-
-**In the Go** fixed. 6563340e8 745e719e4
-
-**Upstream** not fixed. PDFBOX-6283
-
-**Upstream** fixed. PDFBOX-6321
-
 ---
 
 ## 85. `TilingPaint.ceiling` is a floor, and its javadoc says otherwise
@@ -1093,17 +813,9 @@ int rasterHeight = Math.max(1, ceiling(height));
 
 A tile that measures 3.9 device pixels across is rasterized 3 pixels wide and then stretched over 3.9 by the TexturePaint, so a pattern loses up to most of a pixel of resolution in each direction. It does not leave gaps -- TexturePaint maps the image onto the anchor rectangle whatever size it is, which is why this has never been visible as the "gaps in the tiling" the comment is guarding against.
 
-**In the Go** fixed. `go/pdfbox/rendering/raster/tiling.go`, `tilingCeiling`, which computed `int(math.Ceil(num*1e5) / 1e5)` -- the same two steps -- with the comment saying it is not a ceiling and why it was written that way. `track/java-bug-fixes`, entry 85. `tilingCeiling` rounds up at the fifth decimal place and then takes the **ceiling** rather than the truncation, which is the reading that satisfies both sentences of the javadoc: 3.9 becomes 4, and a width that should have been whole and came out as 2.999999999 stays 3 rather than buying an extra pixel from a float error. Tested by `TestTilingCeilingRoundsUp` in `go/pdfbox/rendering/raster/javabug85_test.go`, which keeps the Java's answer beside each corrected one; `TestTilingCeilingIsAFloor` in `tiling_test.go` used to assert the defect and is gone, with a line there saying where its values went.
+**In the Go** fixed. `go/pdfbox/rendering/raster/tiling.go`, `tilingCeiling`, which computed `int(math.Ceil(num*1e5) / 1e5)` -- the same two steps -- with the comment saying it is not a ceiling and why it was written that way. `tilingCeiling` rounds up at the fifth decimal place and then takes the **ceiling** rather than the truncation, which is the reading that satisfies both sentences of the javadoc: 3.9 becomes 4, and a width that should have been whole and came out as 2.999999999 stays 3 rather than buying an extra pixel from a float error. Tested by `TestTilingCeilingRoundsUp` in `go/pdfbox/rendering/raster/javabug85_test.go`, which keeps the Java's answer beside each corrected one; `TestTilingCeilingIsAFloor` in `tiling_test.go` used to assert the defect and is gone, with a line there saying where its values went.
 
-What it costs is that a tiling pattern no longer matches PDFBox pixel for pixel where its tile does not land on whole pixels: a tile of one resolution cannot agree with one of another, whatever is done with it afterwards. `testdata/patternscale.pdf` is that case and `TestAScaledTilingPatternRendersAsThePortMeansTo` pins it. The pixel counts for that page — as merged, with this fix reverted, and what is left over that is not this fix — are in [`STATUS.md`](STATUS.md) under `track/java-bug-fixes`.
-
----
-
-## 86. `TilingPaintFactory`'s cache cannot hit for an uncoloured pattern, and would throw if it did
-
-**In the Go** fixed. 0c1ddabf3 3ac27e167
-
-**Upstream** fixed. PDFBOX-6393
+What it costs is that a tiling pattern no longer matches PDFBox pixel for pixel where its tile does not land on whole pixels: a tile of one resolution cannot agree with one of another, whatever is done with it afterwards. `testdata/patternscale.pdf` is that case and `TestAScaledTilingPatternRendersAsThePortMeansTo` pins it. The pixel counts for that page — as merged, with this fix reverted, and what is left over that is not this fix — are in [`STATUS.md`](STATUS.md).
 
 ---
 
@@ -1146,8 +858,6 @@ ISO/TS 32003 adds `/V 6` with the `AESV4` crypt filter method, AES-256 in GCM mo
 
 **In the Go** carries it. `go/pdfbox/pdmodel/encryption/publickeysecurityhandler.go`, `PrepareForDecryption`: `copy(h.EncryptionKey(), mdResult[:h.KeyLength()/8])` panics on the same four files with "slice bounds out of range [:32] with capacity 20". `cmd/corpus` writes that panic to the open column, as JavaCorpus writes the exception, so the corpus comparison reports neither side opening them. Pinned by `TestVersion6CertificateEncryptionReadsPastTheDigest` in `go/pdfbox/pdmodel/encryption/javabug89_test.go`, on `TestPublicKeyEncryption`'s own `AESkeylength256.pdf` with its `/V 5` written `/V 6`, which PDFBox refuses with the same exception at the same line.
 
-**Upstream** fixed. Apache `497956604`, PDFBOX-6321, in the sync of 2026-12-12. The copy raises an `IOException` naming the key length, the digest length and the encryption version when the key would not fit, instead of reading past the digest. The comment above it points at this register by URL. **The port does not carry the fix**: `go/pdfbox/pdmodel/encryption/publickeysecurityhandler.go`, `PrepareForDecryption`, still slices `mdResult` to `KeyLength()/8` and panics. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
-
 ---
 
 ## 90. `PDStream.getFilters` hands back an unresolved reference as a `COSName`
@@ -1186,8 +896,6 @@ So a document PDFBox will not decode also breaks a caller that only asked what t
 `go/pdfbox/pdmodel/common/pdstream.go`, `Filters`, does **not** carry the second half: it reads each entry with `GetObject(i)`, so an indirect `/DCTDecode` answers as `DCTDecode`. A Go slice of `*cos.Name` cannot hold a `*cos.Object` at all — the unchecked cast has no equivalent — and the choice was between answering the name and answering a nil entry that panics when the caller reads it. The port answers the name. Pinned by `TestFiltersResolveAnIndirectName` in `go/pdfbox/pdmodel/common/javabug90_test.go`.
 
 **Three files reach it, not one.** This entry said "the only file of 40,255", which came from the classification of a sample of 313 files rather than from the whole run — see [`TESTDATA.md`](TESTDATA.md), "Twelve facets against the Java". `track/testdata-qpdf` compared the images facet over all 717 of qpdf's documents and found `indirect-filter.pdf`, `indirect-filter-out-0.pdf` and `indirect-filter-out-1.pdf`, each with the same `ClassCastException` from PDFBox and each described by the port. All three were already on disk when the sample was taken; the sample simply did not hold them.
-
-**Upstream** fixed. Apache `f4a6e1163`, PDFBOX-6321, in the sync of 2026-12-12. The filters are selected by `COSName` rather than cast wholesale, so an unresolved reference is no longer handed back as one. The port follows it: `filterList` in `go/pdfbox/cos/stream.go` dereferences each entry with `GetObject`, as Apache `2d4a953c4` does beside `f4a6e1163`, and `PDStream.Filters` in `go/pdfbox/pdmodel/common/pdstream.go` leaves out an entry that is not a name. A `/Filter` array holding a reference decodes on both sides now, and an entry that really is not a name is still refused — `pdfbox6321filter_test.go`. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
 
 ---
 
@@ -1239,22 +947,6 @@ It is **not reached on that document**, though, and the reason is a second diffe
 
 ---
 
-## 92. Type 4 `roll` pops past the bottom of the stack when `|j|` exceeds `n`
-
-**In the Go** fixed. f99e5f982
-
-**Upstream** fixed. PDFBOX-6331
-
----
-
-## 93. Type 4 comparisons compare two integers as `float`
-
-**In the Go** fixed. 807fe8863
-
-**Upstream** fixed. PDFBOX-6331
-
----
-
 ## 94. `XMPSchema.setUnqualifiedLanguagePropertyValue` dereferences a missing `xml:lang`
 
 **Where** `xmpbox/src/main/java/org/apache/xmpbox/schema/XMPSchema.java`, `setUnqualifiedLanguagePropertyValue`
@@ -1270,3 +962,4 @@ if (child.getAttribute(XmpConstants.LANG_NAME).getValue().equals(language))
 **In the Go** not carried: `languageOf` in `go/xmpbox/schema/xmpschema.go` answers the empty string for an absent qualifier. The same divergence entry 52 records.
 
 **Upstream** not fixed. Apache `e6071ae77`, PDFBOX-6321, guarded `reorganizeAltOrder` — entry 52 — and left this caller alone. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
+
