@@ -549,6 +549,14 @@ and `I`. `TestInlineImages` pins the three cases that end that way and passes
 unchanged. Tested by `TestTruncatedInlineImageKeepsItsLastTwoBytes` in
 `go/pdfbox/pdfparser/javabug10_test.go`.
 
+**Resolved upstream** Apache `fe86341c0`, PDFBOX-6351, in the sync of
+2026-12-12. On a premature end of input the last two bytes are written to the
+image data instead of dropped, which is this entry's loss. The recovery is not
+exact: a one-byte payload leaves `currentByte` at -1 when the loop ends, and
+`write(-1)` appends 0xFF. The Go was already fixed on `track/java-bug-fixes`;
+whether Apache landed on the same answer is not checked here. See
+[`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
+
 **Confidence** medium. The loss is provable from the loop shape, but every
 answer on a truncated stream is somewhat arbitrary and this may be a deliberate
 "stop at whatever we have" choice.
@@ -994,6 +1002,13 @@ Making the dead branch live means implementing the version 1 kerning subtables,
 which neither tree has. That is a port task with a specification behind it, not
 a defect fix.
 
+**Resolved upstream** Apache `7d88f6910`, PDFBOX-6380, in the sync of
+2026-12-12. The switch reads `case 0x00010000` where it read `case 1`, which is
+the value the version read actually produces, so the Apple branch is reachable.
+**The port does not carry the fix**: `go/fontbox/ttf/kerning.go` still switches
+on `1`, so it skips a version 1.0 kerning table that the Java now reads. See
+[`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
+
 **Confidence** high. It is provable from the two lines above it that the case
 label cannot match.
 
@@ -1099,6 +1114,12 @@ is read off that javadoc and not off the body. Tested by
 refusal rather than moving one. The pin that held the bug,
 `TestRegisterHandlerReplacesADuplicatePolicy` in `fromsource_test.go`, is gone
 with it.
+
+**Resolved upstream** Apache `10e7f2d30`, PDFBOX-6321, in the sync of
+2026-12-12. `registerHandler` refuses a policy that is already registered, so
+the method does what its javadoc promises. The Go was already fixed on
+`track/java-bug-fixes`; whether Apache landed on the same answer is not checked
+here. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
 
 **Confidence** high. The javadoc and the method body contradict each other in
 five lines.
@@ -1668,6 +1689,13 @@ throws for it. Tested by `TestInsertBeforeAKidThatIsNotThereDoesNothing` in
 with `TestInsertBeforeAKidThatIsThereStillInserts` beside it for the insert the
 check must not swallow.
 
+**Resolved upstream** Apache `e35b841ec`, PDFBOX-6321, in the sync of
+2026-12-12. `insertBefore` adds the kid only when `indexOfObject` found the
+reference, so a reference that is not a kid no longer inserts at -1. The Go was
+already fixed on `track/java-bug-fixes`; whether Apache landed on the same
+answer is not checked here. See
+[`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
+
 **Confidence** high. Both the -1 and the throw follow from the two library
 contracts, and the sibling branch shows the check that is missing.
 
@@ -2185,6 +2213,13 @@ declares a filter no decoder answers to. Without the fix the drawer comes back
 holding the tile's backend, the tile's line path, `flipTG` true and the tile's
 clip winding rule.
 
+**Resolved upstream** Apache `b4fa2456d`, PDFBOX-6321, in the sync of
+2026-12-12. The six restores moved into a `finally`, so a failing pattern
+stream no longer leaves the drawer holding the pattern's state. The Go was
+already fixed on `track/java-bug-fixes`; whether Apache landed on the same
+answer is not checked here. See
+[`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
+
 **Confidence** high for the shape — the restores are demonstrably outside any
 `finally`, and the siblings show the intended pattern. Whether it is reachable
 in practice depends on `TilingPaint` swallowing the exception, which is
@@ -2234,6 +2269,13 @@ rotated a quarter turn, whose normal appearance declares a filter no decoder
 answers to. Without the fix the page's transform comes back
 `(-0 -1 -1 -0 40 80)`, the annotation's quarter turn, and every annotation
 after it would be drawn through it.
+
+**Resolved upstream** Apache `4575810bc`, PDFBOX-6321, in the sync of
+2026-12-12. The transform and the appearance are restored in a `finally`, so a
+failing annotation no longer leaves the page rotated. The Go was already fixed
+on `track/java-bug-fixes`; whether Apache landed on the same answer is not
+checked here. See
+[`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
 
 **Confidence** high. The document mutation is the same `setAppearance` the
 comment in the Java calls "restore".
@@ -2546,6 +2588,13 @@ fails either way, which is the observable behaviour; a panic out of a parser
 handed malformed input was the worse of the two. Recorded here and in
 [`STATUS.md`](STATUS.md).
 
+**Resolved upstream** Apache `6609e9856`, PDFBOX-6321, in the sync of
+2026-12-12. A property with no definition raises `XmpParsingException(NoType)`
+instead of being dereferenced through null. The port never carried it --
+`parseDescriptionInner` already reported the property as `NoType` -- so Apache
+has arrived at the answer the port already had. See
+[`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
+
 **Confidence** high. Read from the method and from `getSpecifiedPropertyType`,
 which returns null on the paths its own comment marks as not found.
 
@@ -2593,6 +2642,14 @@ guess, and so is what "declaring the namespaces on the schema" writes. Guessing
 would turn a call that today answers a working schema into one that can fail,
 on invented rules. The method keeps Java's behaviour and its comment says the
 argument is ignored.
+
+**Resolved upstream** Apache `0b491ff3b`, PDFBOX-6379, in the sync of
+2026-12-12. The method passes its argument on, as
+`namespaces.forEach((namespace, prefix) -> pdfAExt.addNamespace(namespace,
+prefix))`, which also answers the question this entry left open: the key is the
+namespace and the value is the prefix. **The port does not carry the fix**:
+`go/xmpbox/xmpmetadata_schemas.go` still drops the map. See
+[`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
 
 **Confidence** high. The method body is four lines and the parameter appears in
 none of them.
@@ -2914,6 +2971,15 @@ check: `TestMixedIsNotMainMemoryOnly` and `TestMixedOfZeroIsNotTempFileOnly` in
 measured off the running Java, so the record above is testable rather than
 asserted.
 
+**Resolved upstream** Apache `ee936434a`, PDFBOX-6387, in the sync of
+2026-12-12. `setupMixed` answers `setupMainMemoryOnly()` for -1 and
+`setupTempFileOnly()` for 0, so both equivalences its javadoc names now hold --
+the implementation was moved to the javadoc rather than the javadoc to the
+implementation. **The port does not carry the fix**:
+`go/pdfio/memoryusagesetting.go`, `SetupMixedMax`, still builds a mixed setting
+for either value. See
+[`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
+
 **Confidence** high. Read out of the running Java, `io` compiled against JDK 17:
 
 ```
@@ -2960,6 +3026,13 @@ and what every other method on a closed `MappedFile` answers. The alternative
 was a nil dereference — a panic — for a caller error the rest of the package
 reports cleanly. Said where it is, in [`STATUS.md`](STATUS.md), and pinned by
 `TestMappedFileViewOfAClosedSource`.
+
+**Resolved upstream** Apache `a70cf8d9c`, PDFBOX-6321, in the sync of
+2026-12-12. `createView` calls `checkClosed()` first and declares `throws
+IOException`, which is what the sibling does. The port never carried it --
+`CreateView` answers `ErrClosed` -- so Apache has arrived at the answer the
+port already had. See
+[`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
 
 **Confidence** high. Read out of the running Java, JDK 17:
 
@@ -3111,6 +3184,12 @@ where it was, and that the next byte is still the view's own;
 `TestReadViewStillRewindsInsideItself` beside it keeps the legal rewind. The
 pin, `TestReadViewRewindPastItsOwnStart`, is gone with it.
 
+**Resolved upstream** Apache `486f6bb85`, PDFBOX-6321, in the sync of
+2026-12-12. `rewind` raises an `IOException` for a count that would take the
+position before the start of the view. The Go was already fixed on
+`track/java-bug-fixes`; whether Apache landed on the same answer is not checked
+here. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
+
 **Confidence** reproduced. Read out of the running Java, JDK 17: a view of
 `data[4..7]` over the bytes `0..9`, seeked to 2 and read once, so its position
 is 3:
@@ -3240,6 +3319,13 @@ eight bytes into an eight-byte chunk, seek to 8, write one more, and read all
 nine back -- with `TestSeekPastTheEndOfAPartChunkIsUnchanged` beside it for the
 last chunk that is not full. The pin,
 `TestWriteAtAnExactChunkBoundaryOverwritesTheFirstByte`, is gone with it.
+
+**Resolved upstream** Apache `ffe276a18`, PDFBOX-6389, in the sync of
+2026-12-12. A position at an exact chunk boundary leaves the chunk pointer at
+`chunkSize` rather than at 0, so the next write appends instead of landing on
+the chunk's first byte. The Go was already fixed on `track/java-bug-fixes`;
+whether Apache landed on the same answer is not checked here. See
+[`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
 
 **Confidence** reproduced. Read out of the running Java, JDK 17, an 8-byte chunk
 written full, seeked to 8, and written one more byte:
@@ -3588,6 +3674,12 @@ by `TestExportXFDFRefusesADocumentWithNoForm` in
 asserting the 1, beside `TestExportFDFRefusesADocumentWithNoForm`, which is
 the same case on the side that was already right.
 
+**Resolved upstream** Apache `b2e9c2f66`, PDFBOX-6321, in the sync of
+2026-12-12. `call` returns 1 after printing "This PDF does not contain a form",
+so the tool no longer reports an error and exits 0. The Go was already fixed on
+`track/java-bug-fixes`; whether Apache landed on the same answer is not checked
+here. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
+
 **Confidence** certain, from the source: it is a missing statement, not a
 subtlety. Not measured, because the `tools` module cannot be run in this
 environment — picocli is not in the local Maven repository and there is no
@@ -3647,6 +3739,13 @@ set `/NeedAppearances`, which is the difference that is. Tested by
 the command now exits 0 and writes the document unchanged, as
 `TestImportFDFOnADocumentWithNoFormSavesItUnchanged` beside it does.
 
+**Resolved upstream** Apache `12eead10a`, PDFBOX-6321, in the sync of
+2026-12-12. `importFDF` checks the form for null, prints the error and exits 1,
+so a document with no form no longer raises NullPointerException. The Go was
+already fixed on `track/java-bug-fixes`; whether Apache landed on the same
+answer is not checked here. See
+[`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
+
 **Confidence** certain, from the source. Not measured, for the reason entry 75
 gives.
 
@@ -3703,6 +3802,13 @@ U+1F600 and asserts the message character for character; without the fix it
 carries the replacement character the unpaired surrogate becomes.
 `TestMissingGlyphIsRefused` beside it keeps the basic-plane message that was
 measured against the Java.
+
+**Resolved upstream** Apache `c4ea34d55`, PDFBOX-4951, in the sync of
+2026-12-12. The message formats the code point with `%s` over
+`Character.toChars` instead of `%c`, so a character outside the basic plane
+prints whole. The Go was already fixed on `track/java-bug-fixes`; whether
+Apache landed on the same answer is not checked here. See
+[`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
 
 **Confidence** certain, from the source. The Java's behaviour was not measured
 for a supplementary character: `canDisplayUpTo` has to answer the index of one,
@@ -3794,6 +3900,13 @@ which encrypts for the two certificates the encryption fixtures already carry
 and opens the result with each of their keystores in turn. Without the fix
 `test1.pfx` is refused with "The certificate matches none of 2 recipient
 entries", and the two entries the message prints are the same recipient twice.
+
+**Resolved upstream** Apache `936f6c6b1`, PDFBOX-6375, in the sync of
+2026-12-12. The recipient is constructed inside the `certFileList` loop, so
+every `-certFile` adds its own instead of the last one overwriting the rest.
+The Go was already fixed on `track/java-bug-fixes`; whether Apache landed on
+the same answer is not checked here. See
+[`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
 
 **Confidence** certain, from the source: the aliasing is plain in the seven
 lines above. The Java was not run, for the reason entry 75 gives, but that test
@@ -4253,6 +4366,15 @@ them. Pinned by `TestVersion6CertificateEncryptionReadsPastTheDigest` in
 `go/pdfbox/pdmodel/encryption/javabug89_test.go`, on `TestPublicKeyEncryption`'s
 own `AESkeylength256.pdf` with its `/V 5` written `/V 6`, which PDFBox refuses
 with the same exception at the same line.
+
+**Resolved upstream** Apache `497956604`, PDFBOX-6321, in the sync of
+2026-12-12. The copy raises an `IOException` naming the key length, the digest
+length and the encryption version when the key would not fit, instead of
+reading past the digest. The comment above it points at this register by URL.
+**The port does not carry the fix**:
+`go/pdfbox/pdmodel/encryption/publickeysecurityhandler.go`,
+`PrepareForDecryption`, still slices `mdResult` to `KeyLength()/8` and panics.
+See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
 
 **Confidence** certain. Both sides were run on the four files, and on the
 rewritten PDFBox test file.
