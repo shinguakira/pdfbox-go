@@ -245,7 +245,7 @@ What it got wrong, recorded because the cause will recur:
   built both commands.
 - **A row it declared checked was not.** `pdmodel/font at 34 of 39` was wrong
   when it was written: `ToUnicodeWriter` had been ported by slice 7, with its
-  own test and JAVA-BUGS 33. The matcher looked for a plain
+  own test. The matcher looked for a plain
   `Port of org.apache.pdfbox...` and `tounicodewriter.go`'s header reads `Port
   of **the package-private** org.apache.pdfbox...`, so it missed the class and
   then wrote the miss down as verified.
@@ -369,17 +369,11 @@ Deliberate differences, each commented at the point it occurs:
   originals where a dependency is not ported yet; each says so in its doc
   comment.
 
-Behaviour that is **not** a deviation, listed because it looks like one:
-`Integer.Equals` truncates to 32 bits, `ParseHexString` honours a `ForceParsing`
-flag, `assertBytesEqual` does not check lengths, and `Name.Bytes` returns the
-internal slice. All four match the Java, and the first three are recorded in
-[`JAVA-BUGS.md`](JAVA-BUGS.md) as defects carried over deliberately.
-
 ### Port defects found in review, fixed
 
 - **`Integer.IntValue` did not truncate to 32 bits.** Go's `int(int64)` is a
-  no-op where Java's `(int)` narrows, so `Equals` was not reproducing
-  [`JAVA-BUGS.md`](JAVA-BUGS.md) 1 despite a comment claiming it did.
+  no-op where Java's `(int)` narrows, so `Equals` was not reproducing the
+  truncation despite a comment claiming it did.
 - **`Float.IntValue` and `LongValue` did not saturate.** Java clamps an
   out-of-range float to `MAX_VALUE`/`MIN_VALUE`; Go leaves the conversion
   undefined.
@@ -399,7 +393,7 @@ Only the filters slice 1 needs. The rest arrive in slice 6.
 | --- | --- | --- |
 | `Filter.java` | `filter.go` | done — minus the `DecodeOptions` overload, which carries image subsampling |
 | `FilterFactory.java` | `filter.go`, `provider.go` | done — as `ByName` plus a `Provider` type rather than a singleton. Until 2026-09-15 `ByName` also answered `/Identity`, which `FilterFactory` refuses with "Invalid filter"; it refuses it now, and nothing depended on it |
-| `Predictor.java` | `predictor.go` | done — matched to PDFBox's output on 2026-09-15: `/Colors` clamped to 32 as `wrapPredictor` does, Java's 32-bit arithmetic throughout, the short last row completed with zeros. JAVA-BUGS 88 is not carried |
+| `Predictor.java` | `predictor.go` | done — matched to PDFBox's output on 2026-09-15: `/Colors` clamped to 32 as `wrapPredictor` does, Java's 32-bit arithmetic throughout, the short last row completed with zeros |
 | `FlateFilter.java`, `FlateFilterDecoderStream.java` | `flate.go` | done — a source that fails, in the header or after it, fails `Decode` and the reader with its own error since 2026-09-15; see the deviations below |
 | `IdentityFilter.java` | `filter.go` | done |
 | `DecodeResult.java` | `filter.go` | partial — the JPX colour space and soft mask fields arrive with that filter |
@@ -493,9 +487,7 @@ any implementation was written.
 `track/scratchfile`'s D9 re-read all thirteen files of `slice/0`. Not one
 mistranslates its Java — `ReadBuffer`'s chunk arithmetic and `BufferedFile`'s
 page-boundary handling are both faithful, the `-1` accumulation and the
-redundant clamp included. What the re-read found instead was five defects in
-the Java, [`JAVA-BUGS.md`](JAVA-BUGS.md) 67 to 71, and that entry 3 is worse
-than it had been written up as.
+redundant clamp included.
 
 ### Ported tests
 
@@ -507,7 +499,7 @@ than it had been written up as.
 | `SequenceRandomAccessReadTest` | `sequenceread_test.go` | complete |
 | `RandomAccessReadBufferedFileTest` | `bufferedfile_test.go` | fixtures written to `t.TempDir()` instead of read from the source tree |
 | `RandomAccessInputStreamTest` | `adapters_test.go` | complete |
-| `ScratchFileBufferTest` | `scratchfilebuffer_test.go` | complete, plus `TestClearLeaksTheLastPage`, which pins JAVA-BUGS 62 |
+| `ScratchFileBufferTest` | `scratchfilebuffer_test.go` | complete |
 | `NonSeekableRandomAccessReadInputStreamTest` | `nonseekablestream_test.go` | complete |
 | `RandomAccessReadMemoryMappedFileTest` | `mappedfile_test.go` | complete |
 | `TestIOUtils` | `streamcache_test.go` | mostly covers methods that map to the Go stdlib; the two stream cache factory cases are ported |
@@ -527,28 +519,15 @@ Each of these carries a comment at the point of difference in the Go source.
   Slice 0's to settle.
 - `BufferedFile` shares one mutex-guarded page cache across all cursors, where
   Java reopens the file per thread.
-- The evicted page buffer is not reused for the next page read, so a cursor
-  still holding an evicted page keeps reading valid bytes.
 - `BufferedFile.IsEOF` compares offset against length instead of `peek() == -1`.
 - End of input is `io.EOF` throughout, not a `-1` return.
-- `MappedFile.CreateView` answers `ErrClosed` on a closed source, where Java
-  reaches through the released buffer and raises NullPointerException.
-  JAVA-BUGS 65, pinned by `TestMappedFileViewOfAClosedSource`.
-- `NewSequenceRead` answers "empty list" for a list holding only zero-length
-  sources, where Java checks `isEmpty()` before it filters and so raises
-  IndexOutOfBoundsException. JAVA-BUGS 70.
-- `SequenceRead.Close` closes every source and reports the first failure, where
-  Java lets the first failure out of the loop and leaks the rest. JAVA-BUGS 71.
 - `NewReadBufferSize` reads a chunk size of zero or less as the default. Java
   keeps a zero — `seek` carries `chunkSize > 0 ?` guards for exactly that state
   — and throws IllegalArgumentException for a negative one. The port drops those
   guards and forbids the state instead, because its chunk arithmetic divides by
   the chunk size. Slice 0's to settle.
 
-Two things that are **not** deviations, confirmed by the D9 re-read:
-
-- `ReadBuffer.Read` adds the `-1` its chunk helper answers to the running count,
-  exactly as the Java loop does. JAVA-BUGS 2.
+One thing that is **not** a deviation, confirmed by the D9 re-read:
 - `BufferedFile.Read` stops at the page boundary and clamps to the file length.
   It reads differently from Java only because Java guards its second clamp with
   `fileLength - fileOffset < PAGE_SIZE`, and where that guard is false the clamp
@@ -610,8 +589,7 @@ is here; the geometry is ported and rasterisation left behind an interface, as
 this slice: its fast path decodes a single flate stream as it is read, which
 needs `FlateFilterDecoderStream` and `NonSeekableRandomAccessReadInputStream`,
 neither of which was ported then. `track/scratchfile` ported both and wired the
-fast path back in, so `ContentsForStreamParsing` now branches the way Java does
-— including onto the predictor bug the fast path carries, JAVA-BUGS 63.
+fast path back in, so `ContentsForStreamParsing` now branches the way Java does.
 
 ### `PDPageTree` and the resource cache — two port defects, fixed on `track/performance`
 
@@ -753,13 +731,6 @@ without the fix.
   array is not null. `append([]float32(nil))` with nothing to append is.
 - **The `StreamCache` doc promised more than any implementation gives.** The
   memory-backed cache closes nothing, and neither does Java's. Comment only.
-
-### Java bug carried over, after being fixed by mistake
-
-`COSString.parseHex`'s handling of leading and trailing whitespace: the port had
-sliced `hex[start:end]`, correcting it. Reverted, recorded as
-[`JAVA-BUGS.md`](JAVA-BUGS.md) entry 11, and pinned by `string_test.go`, which
-now asserts the error and the force-parsing substitution.
 
 ## Slice 3 — text from simple fonts
 
@@ -1027,9 +998,6 @@ unsorted.** The 24 that do not:
   the seconds.
 - **The corpus harness only ran unsorted**, where Java runs every file against
   both `<name>.pdf.txt` and `<name>.pdf-sorted.txt`.
-- **A Java bug the port had corrected, reverted:**
-  `PDFTextStripper.handleDirection`, [`JAVA-BUGS.md`](JAVA-BUGS.md) entry 15,
-  pinned by `text/feedback_test.go`.
 
 ### Reviewed and declined
 
@@ -1227,9 +1195,6 @@ want of a font on the machine.
   the port discarded it and compared against the empty string, so a font whose
   name could not be read silently took the ToUnicode fallback. Fixed behind the
   same short-circuit Java's `&&` gives it.
-- **`FileSystemFontProvider.createFSIgnored` had been quietly corrected**, the
-  port passing the parent provider where Java passes `null`. Reverted to the
-  Java; [`JAVA-BUGS.md`](JAVA-BUGS.md) entry 21.
 - **`PDType0Font` was missing `getGsubData` and `getCmapLookup`.** Both were
   filed under the embedding half, but the reading constructor sets them too, to
   `GsubData.NO_DATA_FOUND` and `null`; they are now there with those values.
@@ -1248,9 +1213,8 @@ want of a font on the machine.
 - **`KerningTable.read` did not narrow its version 1 subtable count.** Java
   casts the unsigned count to a signed 32-bit `int`, so a count with bit 31 set
   goes negative and the `> 0` check skips it; the Go kept it positive and would
-  have sized an allocation on it. The branch is unreachable —
-  [`JAVA-BUGS.md`](JAVA-BUGS.md) entry 22 — so no test reaches it, but the cast
-  is written out.
+  have sized an allocation on it. The branch is unreachable, so no test reaches
+  it, but the cast is written out.
 - **`PDFontFactory.createFont` was missing the Type 0 `/Subtype` repair**, a
   deferral left over from before `PDType0Font` was ported. `fixType0Subtype`,
   `getFontTypeFromFont`, `getFontHeader`, `getFontDescriptor`,
@@ -1282,10 +1246,6 @@ out: Devanagari drops `rkrf`, `cjct`, `abvs` and `psts`, and Gujarati drops
 
 ### Reviewed and declined — slice 4
 
-- **`CMapStrings.getMapping` reads a zero-length code as the two-byte code 0.**
-  Java does exactly this, because its ternary has two arms for three cases.
-  Carried as written, [`JAVA-BUGS.md`](JAVA-BUGS.md) entry 23, and commented at
-  the site so it is not "fixed" later.
 - **`createDescendantFont` names the `/Type` in its error, not the `/Subtype`
   that failed to match.** Java does that too. The port now concatenates the
   `COSName` rather than its name, as Java does, so the message reads
@@ -1434,12 +1394,6 @@ writes them, and each file says so at the top:
   "prepares everything to decrypt the document".** Both implementations and
   Java's javadoc say encrypt. `securityhandler.go`.
 
-### Java bugs
-
-- **JAVA-BUGS.md 26** — `SecurityHandlerFactory.registerHandler` checks the
-  filter name and not the policy, against its own javadoc; found here, in
-  `securityhandlerfactory.go`.
-
 ## Slice 6 — the rest of the filters, and images
 
 Branch `slice/6-filters-images`. The slice reads the image formats a PDF can
@@ -1451,10 +1405,10 @@ image XObjects and inline images themselves.
 | Java | Go | Status |
 | --- | --- | --- |
 | `Filter`, `FilterFactory` | `filter.go` | done — the factory is `ByName` and `allFilters`, the static `decode` is `Decode` |
-| `ASCIIHexFilter` | `asciihex.go` | done — carries JAVA-BUGS 30 |
-| `ASCII85Filter`, `ASCII85InputStream`, `ASCII85OutputStream` | `ascii85.go` | done — carries JAVA-BUGS 27 |
+| `ASCIIHexFilter` | `asciihex.go` | done |
+| `ASCII85Filter`, `ASCII85InputStream`, `ASCII85OutputStream` | `ascii85.go` | done |
 | `RunLengthDecodeFilter` | `runlength.go` | done |
-| `LZWFilter` | `lzw.go`, `bitstream.go` | done — carries JAVA-BUGS 28 |
+| `LZWFilter` | `lzw.go`, `bitstream.go` | done |
 | `CryptFilter` | `crypt.go` | done |
 | `CCITTFaxFilter`, `CCITTFaxDecoderStream`, `CCITTFaxEncoderStream` | `ccittfax.go`, `ccittfaxdecoderstream.go`, `ccittfaxencoderstream.go` | done |
 | `DCTFilter` | `dct.go` | done over `image/jpeg`; see below |
@@ -1496,7 +1450,7 @@ ported whole.
 The type 4 operand stack holds `int32`, `float32`, `bool` and
 `*InstructionSequence`, matching Java's four `instanceof` distinctions exactly:
 a dozen operators behave differently for an integer and a real, and collapsing
-them would change the arithmetic. `not` carries JAVA-BUGS 29.
+them would change the arithmetic.
 
 ### `pdmodel/graphics/color` — 18 of 20 files
 
@@ -1595,21 +1549,11 @@ quality. The bound in the port is 6, with that curve written beside it.
 
 ### Defects found and fixed
 
-- **`SampledImageReader.from8bit` writes a region to the wrong rows**, which
-  the port had quietly fixed: three bounds guards written while porting made
-  the Go silently write nothing where Java fails, and they are gone, so it now
-  panics where Java throws. JAVA-BUGS.md 31. `sampledimagereader.go`.
 - **Two more bounds guards removed**, for the same reason:
   `PDIndexed.readColorTable` divides by the base colour space's component count
   without checking it, and `from1Bit` indexes its output without checking it.
   Both are unreachable in practice, and both now index the way the Java does.
   `indexed.go`, `sampledimagereader.go`.
-- **A truncated ASCII85 stream repeats its last complete group**, which the
-  port already did; the damage tolerance test was wrong and not the port, and
-  now asserts the repeat. JAVA-BUGS.md 32. `ascii85.go`;
-  `TestASCII85DamageTolerance`.
-- **`ASCIIHexFilter` adds -1 for a digit that is not hexadecimal**, so `4Z`
-  decodes to 63 and `Z4` to 0xF4. JAVA-BUGS.md 30. `asciihex.go`.
 - **`COSDictionary.toString` ran the stack out on a dictionary holding
   itself.** Java delegates to a `getDictionaryString` that carries the objects
   it has already been through, and the Go had no such guard; a slice 1 defect
@@ -1917,14 +1861,6 @@ three `multipdf` files against their Java. What it and the branch feedback found
   with its leading `//` intact, producing a doubled comment marker; it now says
   that the method links the trailer to the document state, which is what makes a
   later change count as an update, and attributes the note. `cos`.
-
-### Java bugs recorded
-
-- `JAVA-BUGS.md` 33 — `ToUnicodeWriter.allowDestinationRange` checks only
-  `prev`; found reading this slice.
-- `JAVA-BUGS.md` 34 — `PageExtractor.extract` throws for a start page beyond the
-  document where its javadoc promises a blank one; pinned by
-  `TestExtractBeyondTheDocumentPanics`.
 
 `PageExtractor` indexing `splitted[0]` was reported with 34 and is not a defect:
 reaching the index means both setters accepted their arguments, so
@@ -2264,11 +2200,7 @@ within a tolerance the Java sets, and operators must match exactly.
   Without it, `form.AcroFormOfCatalog` reads the form with no fixup applied,
   which is what `getAcroForm(null)` of Java does. The same call therefore has
   two behaviours depending on the import graph, where Java has one. The package
-  comment says so, and so does every test that needs the fixup; `JAVA-BUGS.md`
-  48 records it.
-- **`SignatureOptions.close` reports the first of two close failures**, where
-  Java's `finally` replaces the exception in flight and surfaces the later one.
-  Both are closed either way. `JAVA-BUGS.md` 47.
+  comment says so, and so does every test that needs the fixup.
 - **`FDFDocument.saveXFDF` closes the writer it is given and the port does
   not**, because a Go `io.Writer` has nothing to close. The doc comment says so.
 - **Reading XFDF needs a DOM, and Go has none.** `go/w3c/dom` is a small reading
@@ -2375,11 +2307,6 @@ this slice's Java bugs; nothing came of the sweeps beyond what is listed here.
   type that does not exist, and `PDSignatureField.SetValue`'s panic message had
   lost its apostrophe; the message otherwise stays as Java writes it, naming
   `setValue(PDSignature value)`.
-
-### Java bugs found, carried, and recorded
-
-Fourteen: `JAVA-BUGS.md` 35 to 48, which records for each what the Java does,
-where the Go carries it and whether it was kept.
 
 ### Still open
 
@@ -2662,10 +2589,6 @@ scale each of the four scaling modes chooses.
 - **`renderPageToGraphics` mutates the surface it is given**, which is what Java
   does and what Java's own javadoc warns about under PDFBOX-4583.
 
-Java bugs carried rather than fixed: JAVA-BUGS.md 49 and 50, the two restores
-`PageDrawer` and `PDFStreamEngine` make without a `finally`, and JAVA-BUGS.md
-51, a pattern's underlying colour space built without the resources.
-
 ### Defects found and fixed
 
 - **The resource cache keyed two of its kinds on the stable-cache hash rather
@@ -2939,8 +2862,8 @@ Two Java cases are not assertions about the port and are left out:
 `testTransformerExceptionWithCause`, which construct an exception and assert
 that it was thrown. Three Go test files are not ports and say so in their own
 doc comments: `dateconverter_smart_test.go`, whose values were read by running
-Java's `DateConverter`; `nullprefix_test.go`, which pins JAVA-BUGS.md 59; and the
-`schema` harness.
+Java's `DateConverter`; `nullprefix_test.go`; and the `schema`
+harness.
 
 This module depends on nothing outside the JDK, so it compiles with `javac` and
 runs under `jshell`, and the two implementations were driven over the same
@@ -2953,12 +2876,6 @@ found is in the two lists below.
 
 ### Deviations from Java
 
-- **`setUnqualifiedLanguagePropertyValue` and an alternative with no
-  `xml:lang`.** `languageOf` answers the empty string and the walk continues,
-  where Java raises NullPointerException. JAVA-BUGS.md 94; Apache closed the
-  same dereference in `reorganizeAltOrder`, JAVA-BUGS.md 52.
-- **`DomXmpParser.parseDescriptionInner` and an undeclared property.** The port
-  reports the property as `NoType`; the parse fails either way. JAVA-BUGS.md 57.
 - **Java's null in a setter.** `setTextPropertyValue(name, null)` and its three
   neighbours remove the property, and `setAboutAsSimple(null)` removes the
   attribute; a Go string cannot be null, so
@@ -2983,29 +2900,16 @@ found is in the two lists below.
   array without checking, so an array holding a shape they do not expect raises
   `ClassCastException`. The port skips the element, or compares without the
   cast, in `xmpbox/schema/xmpschema.go` and `xmpbox/xmptype/complexproperty.go`.
-- **A property whose element had no prefix is written under its local name**,
-  where Java's serializer cannot write the packet at all. JAVA-BUGS.md 59;
-  `TestSerializingAnUnprefixedPropertyWhereJavaFails` in
-  `xmpbox/xml/nullprefix_test.go` pins it.
 - **A date before the 1582 cutover is a different instant** from Java's, whose
   `GregorianCalendar` switches to the Julian calendar there; both write the same
   ISO 8601 string. `TestDatesBefore1582DifferFromJava` pins it. Implementing the
   hybrid calendar is out of proportion to a case XMP does not carry.
 - **`ErrorType.Configuration` is unreachable**, because the port has no
   `DocumentBuilderFactory` to fail to configure.
-- **A sequence holding an empty date can still have an element removed**, where
-  Java raises NullPointerException on the empty one. JAVA-BUGS.md 60.
-- **A list of sequence dates leaves out an element that holds no date**, where
-  Java puts a null in the `List<Calendar>` its javadoc promises. JAVA-BUGS.md
-  61; `track/java-bug-fixes` closed the port's earlier zero-time stand-in.
 - **The two places Java pops `nsFinder` without a `finally`** — the loop in
   `parseChildrenAsProperties` and the tail of `parseLiDescription` — pop without
   a `defer` here, so the same leak on an early exit is reproduced. The seven
   Java `finally` blocks are all `defer`.
-- **The `StringIndexOutOfBoundsException` of JAVA-BUGS.md 56 is a panic**, where
-  the checked exceptions are errors.
-
-Ten Java bugs came out of this track: JAVA-BUGS.md 52 to 61.
 
 ### Defects found and fixed
 
@@ -3072,9 +2976,8 @@ and all 72 agree now.
 ### Still open
 
 Nothing in this track. Every `TODO` and `FIXME` in the Go is Java's own, carried
-over with it. Four differences are deliberate and pinned by tests, and are
-listed above: the 1582 cutover, the unprefixed property, and JAVA-BUGS.md 60 and
-61.
+over with it. Four differences are deliberate and pinned by tests; two of them
+are listed above: the 1582 cutover and the unprefixed property.
 
 ## Track `scratchfile` — the five files slice 0 deferred
 
@@ -3118,17 +3021,7 @@ path needed `FlateFilterDecoderStream` and
 all. Checked against the corpus with and without the fast path: 37 of 40
 documents unsorted and 36 of 40 sorted, identical either way.
 
-### Java bugs found
-
-Seven: [`JAVA-BUGS.md`](JAVA-BUGS.md) 62 to 66, and 72 and 73 from the review
-round. JAVA-BUGS 62, 65 and 66 were reproduced by running the Java rather than
-argued from it. JAVA-BUGS 66 and 72 are both `ScratchFile` taking its locks in
-two orders, and both are named in the type's concurrency contract.
-
 ### Deviations from Java
-- **`NewMappedFile` stats the file and refuses one over 2 GB before it opens
-  anything.** Java opens the channel, then throws, and leaks it. JAVA-BUGS 73,
-  said in `mappedfile.go`.
 - **`ScratchFile.Close` wraps the cause of its `os.Remove`**, which Java has no
   equivalent of because `File.delete()` answers a boolean.
 - **Two overflow guards cannot fire here.** `pageCount + ENLARGE_PAGE_COUNT >
@@ -3189,9 +3082,8 @@ two orders, and both are named in the type's concurrency contract.
 ### The `slice/0` re-read — D9
 
 All thirteen `slice/0` files were read against their Java, and none of them
-mistranslates it. What came out was JAVA-BUGS 67 to 71 and the discovery that
-entry 3 is a hang rather than an off-by-one; the account is in the `slice/0`
-note, which also carries the one real difference the pass found,
+mistranslates it. The account is in the `slice/0`
+note, which carries the one real difference the pass found,
 `BufferedFile.Length` checking closed where Java's does not. Two things changed
 in the Go: `ReadView` gained the `Rewind` override Java has, which the port had
 been getting from the interface default and so was quietly fixing a Java bug,
@@ -3225,8 +3117,7 @@ Branch `track/test-backfill`. Not a slice: it ported no new Java class. It ran
 sixteen Java test classes that already-merged slices left behind, against Go
 that already existed. **87 of their 107 cases are ported. Twenty are not, each
 for a reason recorded below. Every one of the 87 that failed, failed because of
-a defect in the port** — none of them is a Java bug, and `JAVA-BUGS.md` gains no
-entry from this branch.
+a defect in the port** — none of them is a Java bug.
 
 | Java test | `@Test` | Go test |
 | --- | --- | --- |
@@ -3424,15 +3315,6 @@ time the port has needed a document to own a resource this way.
 - **`PDTrueTypeFont` sets `otf` to nil**, which is Java's own line with Java's
   own comment: "OpenTypeFonts are not fully supported yet".
 
-### The Java bug
-
-**[`JAVA-BUGS.md`](JAVA-BUGS.md) 74 — `TrueTypeEmbedder.getTag` indexes its
-alphabet with a negative remainder.** Ported as written, said at the point of
-difference in `subsetTag`, and measured. The `/ToUnicode` this branch writes
-runs through JAVA-BUGS 33, whose failing case is measured rather than derived
-since this branch. Nothing else this branch touched turned out to be the Java
-behaving oddly.
-
 ### Defects found and fixed
 - **Java's `Math.round` rounds half up; Go's `math.Round` rounds half away from
   zero.** Twenty sites. Every `/W2` entry of a vertical font is a negated
@@ -3539,7 +3421,7 @@ Each function this branch wrote, and the test that covers it:
 | --- | --- |
 | `newTrueTypeEmbedder`, `createFontDescriptor` | `TestSimpleTrueTypeFontEmbedding` asserts the flags and the widths |
 | `isEmbeddingPermitted`, `IsEmbeddingPermittedForFsType` | `TestIsEmbeddingPermittedMultipleVersions`, eight fsType values |
-| `subsetTag` | `TestSubsetTagMatchesJava` — Java's tag for an ordinary map, and JAVA-BUGS 74 for the pathological one |
+| `subsetTag` | `TestSubsetTagMatchesJava` — Java's tag for an ordinary map, and for the pathological one |
 | `javaRound`, `javaRoundLong` | `TestJavaRoundHalfUp` |
 | `Subset`, `buildSubset`, `buildFontFile2` | `TestSubsetBytesMatchJava`, `TestEmbeddedFontMatchesJava` |
 | `AddToSubset`, `SubsetCodePoints`, `buildToUnicodeCMap` | `TestEmbeddedFontMatchesJava` compares `/ToUnicode` byte for byte |
@@ -3642,9 +3524,9 @@ Java tests pin down with `assertEquals(0, exitCode)` in `TestExtractText` and
 | `PDFSplit` | `split` | |
 | `TextToPDF` | `fromtext` | |
 | `ExportFDF` | `export:fdf` | |
-| `ExportXFDF` | `export:xfdf` | JAVA-BUGS 75 |
+| `ExportXFDF` | `export:xfdf` | |
 | `ImportFDF` | `import:fdf` | |
-| `ImportXFDF` | `import:xfdf` | JAVA-BUGS 76 |
+| `ImportXFDF` | `import:xfdf` | |
 | `ExtractXMP` | `export:xmp` | |
 | `ImageToPDF` | `fromimage` | no raster in it after all |
 
@@ -3719,12 +3601,6 @@ port encrypted a document it had built. `encrypt` is the first caller.
   spaced, and a repeatable option like `-certFile` or `ImageToPDF`'s `-i` is
   given again rather than followed by a list.
 
-### The Java bugs
-
-`JAVA-BUGS.md` 75, `ExportXFDF` exiting 0 where its twin `ExportFDF` returns 1,
-and `JAVA-BUGS.md` 76, `ImportXFDF` on a document with no form. Each has a test
-in this package asserting **Java's** answer rather than the right one.
-
 ### The tests
 
 Four of the six Java test classes are ported whole:
@@ -3749,8 +3625,8 @@ one where what the command adds over the library call underneath is its own: a
 default output name, a filter, an exit code, a page-size table, an orientation
 rule. `DecompressObjectstreams`'s `-o` default, `WriteDecodedDoc`'s
 `-skipImages` and `_unc.pdf` naming, the encrypt/decrypt round trip and the
-eight `-can` permissions, `ImageToPDF`'s page sizes, both JAVA-BUGS and the
-whole flag surface all have one; the flag plumbing has `command_test.go`, the
+eight `-can` permissions, `ImageToPDF`'s page sizes and the whole flag surface
+all have one; the flag plumbing has `command_test.go`, the
 dispatcher five cases, and `PDFText2Markdown`'s escaping and bold/italic rule
 their own, because they differ from the HTML ones in three ways. Nothing was
 written for a command whose body is one library call with no branch of its own.
@@ -4255,7 +4131,7 @@ the audit recorded at the end of this file.
 | `track/imageio` | 5 | nothing | **done** — `export:images` |
 | `track/multipdf` | 5 + 1 test | nothing | **done** — `merge`, `overlay`, and `Splitter`'s other half |
 | `track/raster` | 27 | `track/imageio`, for one task | **done** — `render` and every deferred pixel comparison. Not `print`: see its section |
-| `track/java-bug-fixes` | **none — it is not a port** | nothing, and goes last | the entries of `JAVA-BUGS.md` |
+| `track/java-bug-fixes` | **none — it is not a port** | nothing, and goes last | the Java bugs found while porting |
 
 `ExtractImages` never imports `rendering` — it walks the content stream with
 `PDFGraphicsStreamEngine` and writes what it finds, and `PDImage.Image()`
@@ -4265,8 +4141,8 @@ single command was the only edge between the two branches.
 
 ### Still open
 
-- `track/java-bug-fixes`, which is not a port: it is the entries of
-  [`JAVA-BUGS.md`](JAVA-BUGS.md).
+- `track/java-bug-fixes`, which is not a port: it is the Java bugs found while
+  porting.
 - `print`, which `track/raster` did not take; see its section.
 
 ## The audit that found what the survey missed
@@ -4403,9 +4279,6 @@ was waiting for.
   five cases came in with this branch; `testPDFBox5927` needed a PDF the Maven
   build downloads and is ported since, in `pdfwriter/compression_test.go` — see
   "What the fetch unblocked".
-- **A Java bug on the way past.** `Encrypt` builds one `PublicKeyRecipient`
-  outside its loop and adds the same object once per `-certFile`; ported as
-  written, **JAVA-BUGS.md 79**.
 
 ### Deviations from Java
 
@@ -4509,7 +4382,7 @@ jars.
 | TIFF bitonal | `PhotometricInterpretation` 0, WhiteIsZero | the same, with the bits that way round |
 | TIFF byte order | big-endian, "MM" | little-endian, "II", which the format allows and the first two bytes say |
 | TIFF compression | 4 (CCITT T.6) bitonal, 5 (LZW) otherwise | 1, none — the deviation above |
-| BMP resolution | **zero** on a plain JDK — see JAVA-BUGS.md 81 | the pixels per metre |
+| BMP resolution | **zero** on a plain JDK | the pixels per metre |
 
 **The JFIF version is 1.02, not 1.01.** `JPEGUtil.updateMetadata` sets
 `majorVersion` 1 and `minorVersion` 2 on the `app0JFIF` node.
@@ -4708,36 +4581,13 @@ three the Java gets wrong.
   files; what a renderer would add is a second opinion on identical marks.
 - Nothing else. The source's /Threads, its /UserProperties and the /PageMode
   went unmerged here because the Java does not merge them, and
-  `track/java-bug-fixes` then merged all three in the Go: JAVA-BUGS.md 82, 83
-  and 84, each with a **Fixed in the Go** line.
+  `track/java-bug-fixes` then merged all three in the Go.
 
 ## `track/java-bug-fixes` — the branch that is not a port
 
-The last branch of the migration goes through [`JAVA-BUGS.md`](JAVA-BUGS.md)
-entry by entry and fixes the ones worth fixing **in the Go**. It changes no
-Java and deletes no entry: a fixed bug is still a bug in the Java, so the entry
-gains a **Fixed in the Go** line rather than going away, and the site keeps the
-comment naming it. The four triage columns, the four reasons a keep may name,
-and the shape of an entry after a fix are in
-[`tasks/track-java-bug-fixes.md`](tasks/track-java-bug-fixes.md).
-`AGENTS.md`'s rule against fixing Java bugs now names this branch as its one
-closed exception, so a divergence carrying a `JAVA-BUGS.md` comment is not a
-defect to restore — reverting one puts the bug back.
-
-The branch was taken twice: once for the 84 entries that existed then, and
-again for 85 and 86, which `track/raster` added afterwards. Every other branch
-is merged, so there is no third pass.
-
-### A0 — the triage
-
-86 entries: **61 fix, 8 keep, 15 not carried, 2 test only.** The two test-only
-entries are 4 and 46, whose defect is in a Java test, so the Go test is the
-whole of what changes. Before 85 and 86 the fix count was 59.
-
-No verdict is repeated here. Each entry of `JAVA-BUGS.md` carries its own with
-the reason in full: a **Fixed in the Go** paragraph, a **Kept in the Go**
-paragraph naming one of the four allowed reasons, or a **Where the Go carries
-it** line that says the port does not carry it and why.
+The Java bugs found while porting, what the Go did about each and what Apache
+has since fixed are in [`JAVA-BUGS.md`](JAVA-BUGS.md). None of it is repeated
+here.
 
 ### Defects found and fixed
 
@@ -4750,12 +4600,11 @@ it** line that says the port does not carry it and why.
   "TexturePaintContext's walk"), and the flag
   is in the tile cache key because the source bakes it in;
   `TestAScaledTilingPatternRendersAsThePortMeansTo`. This was a port defect in
-  merged work rather than an entry of `JAVA-BUGS.md`, taken here because
+  merged work rather than a Java bug, taken here because
   `track/stale-deferrals` was already merged.
 - **`ScratchFile.isClosed` was a plain `bool` where Java has a `volatile
   boolean`, read by `checkClosed` without a lock.** Found by the race detector;
-  it is an `atomic.Bool` in `go/pdfio/scratchfile.go` now, and `JAVA-BUGS.md`
-  72 names it.
+  it is an `atomic.Bool` in `go/pdfio/scratchfile.go` now.
 - **`gen-cos-names.ps1` dropped two names the committed `names.go` has.** The
   line-based match missed `OUTPUT_CONDITION_IDENTIFIER`, whose declaration
   wraps across two lines, and the constant pattern `[A-Z0-9_]+` could not match
@@ -4772,17 +4621,17 @@ it** line that says the port does not carry it and why.
 scales by 1.37, so a 10-unit step is 13.7 device pixels and the tile does not
 land on whole ones. `patterns.pdf` cannot show any of that: at 1:1 a tile is
 not stretched, a filtered sample lands on a texel corner, and a whole number is
-its own ceiling. `JAVA-BUGS.md` 85 is the only fix in this branch that makes a
+its own ceiling. The tiling ceiling is the only fix in this branch that makes a
 rendered page differ from PDFBox's, and this is the page that shows it. Of the
 page's 7,200 pixels:
 
 | Configuration | Differing | More than a quarter of a channel |
 | --- | ---: | ---: |
 | before the four-texel blend | 852 | 634 |
-| with the blend, `JAVA-BUGS.md` 85 reverted | 550 | 327 |
+| with the blend, the tiling ceiling reverted | 550 | 327 |
 | both, as merged | 1250 | 600 |
-| the walk ported, 85 reverted (2026-09-19) | 540 | 327 |
-| the walk ported, 85 reverted, PDFBox's own tile (2026-09-19) | 0 | 0 |
+| the walk ported, the tiling ceiling reverted (2026-09-19) | 540 | 327 |
+| the walk ported, the ceiling reverted, PDFBox's own tile (2026-09-19) | 0 | 0 |
 | the walk ported, as merged (2026-09-19) | 1250 | 600 |
 
 The two halves do not subtract, because the rounding changes the raster the
@@ -4808,13 +4657,10 @@ the tile: its three rectangles are filled with antialiasing off, which Java2D
 does in native code that does not keep to the pixel-centre rule. See
 "TexturePaintContext's walk", and "Java2D's fill with antialiasing off", which
 ports that rule and leaves the tile PDFBox's pixel for pixel: this fixture is
-pinned at 1008 and 370 now, all of it `JAVA-BUGS.md` 85.
+pinned at 1008 and 370 now, all of it the tiling ceiling.
 
 ### Still open
 
-- `JAVA-BUGS.md` 39 and 55 are each fixed as far as the entry's own "what
-  correct would be" goes; the remainder of each is new functionality, and the
-  entry says what it would take.
 - The 550 pixels above. ~~Matching them means transliterating
   `TexturePaintContext.Any` rather than porting what PDFBox does with it.~~
   The context is transliterated, and they are the tile's own pixels; see
@@ -4988,7 +4834,7 @@ Two details of `AxialShadingContext` the derivation turns on:
   `ClearTileCache` empties it. Nothing in a render calls that — a page's
   patterns are wanted for the whole page — and a caller who renders many
   documents through one surface can. Its key leaves out the colour, which is
-  Java's behaviour rather than a simplification: JAVA-BUGS.md 86.
+  Java's behaviour rather than a simplification.
 - **`awt/geom/area.go` flattens curves to polylines** where the JDK intersects
   them exactly, and the clip is built from it. `rasterx` takes a path of its own
   and the clip reaches it as a mask, so the flattening happens once, in the same
@@ -5076,11 +4922,6 @@ Two details of `AxialShadingContext` the derivation turns on:
   `*cos.Stream` carries its dictionary rather than being one.
   `pdmodel/graphics/pattern/pattern.go`; broken since it was written, and
   reached first by `TestSquigglyAppearanceMatchesPDFBox`.
-- **JAVA-BUGS.md 85, `TilingPaint.ceiling`, was reproduced rather than fixed** —
-  `tilingCeiling` carried it and `TestTilingCeilingIsAFloor` asserted the eight
-  JDK-measured wrong answers. `track/java-bug-fixes` fixed it afterwards; the
-  test is now `TestTilingCeilingRoundsUp` in `javabug85_test.go`, carrying
-  Java's answers beside the corrected ones.
 
 ### What this closed elsewhere
 
@@ -5131,17 +4972,9 @@ the outcome of.
 | `pdmodel/font/PDTrueTypeFont` | PDFBOX-5960 `a1f50ab4b` | **fixed.** `codeToGIDByName`, `hasContradictorySymbolicFlags`, `isRecognizedBaseEncoding` |
 | `util/DateConverter` (test) | PDFBOX-6254 `0079a9cc7` | **assertions ported.** Seven McMurdo dates the Java's own typo had been hiding |
 | `fixup/processor/AcroFormOrphanWidgetsProcessor` | PDFBOX-5660 `f7654f001` | **no change.** The port already returned; a test pins it |
-| `logicalstructure/PDUserAttributeObject` | PDFBOX-5660 ×3 | **no change.** `JAVA-BUGS.md` 38, fixed in `track/java-bug-fixes` |
+| `logicalstructure/PDUserAttributeObject` | PDFBOX-5660 ×3 | **no change.** Fixed in `track/java-bug-fixes` |
 | `io/RandomAccessReadBufferedFile` | PDFBOX-5660 `b1d96635f` | **not applicable.** `seek` made `final`; Go has no method overriding, and `OpenBufferedFile` calls the package function `SeekTo` |
 | `pdmodel/fdf/FDFUtils` | PDFBOX-5660 `4aa80d810` | **not applicable.** Private constructor on a static-only class; the Go has `escapeXML10` as a package function in `fdf/small.go`, with no type to construct |
-
-### The one `JAVA-BUGS.md` entry the sync closed
-
-Entry 38, `PDUserAttributeObject` reading `/P` without checking: upstream added
-the three null checks and landed on the same three answers
-`track/java-bug-fixes` had already chosen. The entry gains a **Resolved
-upstream** line and stays. No other entry is closed, cross-checked by class name
-against every entry and by behaviour against the six methods the sync touched.
 
 ### How each row was checked
 
@@ -5157,7 +4990,6 @@ and 2.94 ms without.
 ### What is still open
 
 Nothing from this sync. The next one starts from `3d024173c`.
-
 
 ## The comparison of 2026-09-17, and the thirteen defects it found
 
@@ -5197,7 +5029,7 @@ PDFBox's own answer, printed by a scratch program against the same bytes.
 | 37 pages of `itextsharp`'s `PdfCopyTest/cmp_copyLargeFile.pdf` failed with "pattern COSName{P1} was not found", and only after an earlier page had been drawn | `pdmodel/pdresources_colorspace.go` put the /Pattern colour space in the resource cache; it carries the resources it was built from and looks a pattern name up in them, so a later page was handed one bound to the first page's resources. Java skips that one colour space in that cache, PDFBOX-2370, and the port's comment beside the line still said /Pattern was not ported | the colour space named /Pattern is not cached. `pdmodel/patterncache_test.go` |
 
 What the comparison did **not** find is as much of the result: the text
-positions agree on every file but the two `JAVA-BUGS.md` 23 and 30 are
+positions agree on every file but two, which are
 deliberate, and the outline, page labels, page boxes, structure tree,
 annotations and form fields agree on all 40,124 openings both sides read.
 
@@ -5221,7 +5053,6 @@ records, and the comparison measures them for the first time:
   throws: `itext-java`'s `calRgb16bpc.pdf` is 16 bits per component over
   DCT-decoded 8-bit data, so PDFBox answers `EOFException` and the port answers
   the image.
-
 
 The comparison also found where the renderer spends its time, which no test
 would have. `rendering/raster`'s compositor walked every pixel of the surface for
@@ -5461,7 +5292,7 @@ Two things this leaves open, both Java2D's and not PDFBox's:
 
 - ~~**Java2D's non-antialiased fill.**~~ Ported; see "Java2D's fill with
   antialiasing off" below. It was what was left of the scaled tiling fixture,
-  and the fixture is now PDFBox's but for `JAVA-BUGS.md` 85.
+  and the fixture is now PDFBox's but for the tiling ceiling.
 - **The clip as a Region.** Java2D's clip is a `Region` that
   `ShapeSpanIterator` builds, with curves flattened within a pixel and pixels
   held whole; the port's clip is antialiased coverage of the exact curve.
@@ -5517,7 +5348,7 @@ with antialiasing off. The port's tile had bands 4, 4 and 5 rows deep and 10,
 7 and 4 wide; PDFBox's are 5, 4 and 4 deep and 10, 7 and 5 wide. They are
 PDFBox's now, pixel for pixel, and given Java's tile width as well the page
 comes out exactly as PDFBox draws it. The fixture is pinned at 1008 and 370,
-from 1250 and 600, and what is left of it is `JAVA-BUGS.md` 85 alone -- the
+from 1250 and 600, and what is left of it is the tiling ceiling alone -- the
 port rasterizes a 13.7-pixel tile 14 pixels wide where Java truncates to 13.
 The `imageNoAntiAlias` case of `TestTheRectanglesAreTheOnesJava2DAsksFor` went
 from 45 pixels outside Java2D's rectangles to none. No other page moved.
@@ -5573,7 +5404,7 @@ one sentinel here**, and this is the only place the port had made two.
 cell. **Five** differ further than that and one more is the page where a side
 fails; the other nine of the 381 are pages both sides fail on, the same way. Not
 one of the six is new: three are colour -- `PDICCBased` taking the `/Alternate`
-space, and `PDDeviceCMYK` converting naively -- one is `JAVA-BUGS.md` 85's wider
+space, and `PDDeviceCMYK` converting naively -- one is the tiling ceiling's wider
 tiling raster, one is a truncated JPEG that `image/jpeg` refuses and Java's
 reader returns a buffer for, and the sixth is the page
 PDFBox aborts on and the port draws: a type 4 function that returns two values
@@ -5592,14 +5423,6 @@ replicates it.
 
 Nothing of the suite. One question it hands on: a lenient JPEG decoder, or not
 -- now three files, PDFium's `pixel/bug_603518.pdf` and PoDoFo's two.
-
-PDFBox aborting a page over a malformed type 4 function is filed, as
-`JAVA-BUGS.md` **91**. Certain in what the Java does and uncertain in scope: the
-port carries the same check and panics with the same message, but no document is
-yet known whose mesh it paints and whose function is short, so the carry is
-untested. Filing it showed that the reproduction-group index of that file does
-not carry entries 89 and 90 either; 91 is placed, those two are left for whoever
-judges them.
 
 ## Track `testdata-qpdf` — the qpdf files the suite had not taken
 
@@ -5630,15 +5453,7 @@ disagree, the same 708 open and the same 22 refuse for the same reasons -- as do
 ten of the twelve facets and all seven write paths, and the renders are 115
 pages identical to the last bit with 4,488 more within a level of a cell.
 
-### The two corrections it did make
-
-**`JAVA-BUGS.md` 90 claimed one file and three do it.** PDFBox raises
-`ClassCastException` out of the images facet on `indirect-filter.pdf`,
-`indirect-filter-out-0.pdf` and `indirect-filter-out-1.pdf`, where the port
-answers the image. The entry said `indirect-filter-out-0.pdf` was "the only file
-of 40,255"; all three were on disk when that was written, and the claim came
-from the classification of a sample of 313 files rather than the whole run. The
-entry now carries the correction and how it was measured.
+### The correction it did make
 
 **"A truncated image keeps the rows that read" has three more documents, by
 another route.** That deviation was measured on `itext-java`'s
