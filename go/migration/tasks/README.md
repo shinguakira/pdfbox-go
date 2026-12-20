@@ -42,13 +42,15 @@ change it to suit one branch — change the copy.
 | `track/render-performance` | [`track-render-performance.md`](track-render-performance.md) | **merged** 2026-09-28, pull request #41 — issue #40, the renderer's speed against PDFBox's: faster than PDFBox on every timed file |
 | `track/testdata-pdfium` | [`track-testdata-pdfium.md`](track-testdata-pdfium.md) | **merged** 2026-10-07, pull request #42 — issue #33 of #29, PDFium's 341 test documents against PDFBox over the documents, the facets, the write paths and the renders |
 | `track/testdata-qpdf` | [`track-testdata-qpdf.md`](track-testdata-qpdf.md) | open — made 2026-10-08 from `migration-base` at `0e5e70abc` on the user's instruction; issue #31 of #29, the 78 qpdf PDFs the suite did not take and the passwords for its encrypted ones |
+| `update/sync-trunk-2026-12-12` | [`sync-trunk-2026-12-12.md`](sync-trunk-2026-12-12.md) | open — made 2026-12-12 from `migration-base`; the Apache merge of 2026-12-12, 178 commits over 197 files: 40 of the 76 `JAVA-BUGS.md` entries are closed upstream, and the Go side of those is not re-read |
 
 **The port is merged**, every slice and every track of it, bar the two
 `track/performance` commits that ride in the open branch. What is open is
 `track/testdata-sources`, whose subject is [`../TESTDATA.md`](../TESTDATA.md),
 `track/testdata-qpdf`, one of its test-data tracks: the qpdf PDFs the suite had
 not taken, and the passwords its encrypted ones need, and
-`update/sync-original-update`, the second Apache merge.
+`update/sync-original-update`, the second Apache merge, and
+`update/sync-trunk-2026-12-12`, the third.
 
 The order the branches were taken in, the dependency graph and the argument for
 each edge are in [`../BRANCHING.md`](../BRANCHING.md).

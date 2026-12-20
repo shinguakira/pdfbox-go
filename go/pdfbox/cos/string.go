@@ -107,11 +107,12 @@ func ParseHexString(hex string) (*StringObj, error) {
 		start++
 	}
 
-	// JAVA-BUGS entry 11: start is computed and then never used. Java indexes
-	// the original string from zero, so only the *length* of the leading
-	// whitespace is honoured and the spaces themselves are read as hex digits.
-	// Ported as written; do not slice hex[start:end] here.
-	_ = start
+	// PDFBOX-6321 (Apache 2daf9b1be): the offset Java computed was never used,
+	// so it indexed from zero and read the leading whitespace itself as hex
+	// digits -- only the *length* of that whitespace was honoured. Apache now
+	// indexes from start, and so does this. The entry that was JAVA-BUGS.md 11
+	// called the defect unobservable, which was wrong: a hex string with
+	// leading whitespace parses to different bytes either way.
 	length := end - start
 	uneven := length%2 != 0
 	if uneven {
@@ -120,7 +121,7 @@ func ParseHexString(hex string) (*StringObj, error) {
 
 	out := make([]byte, 0, (length+1)/2)
 	for i := 0; i < length; i += 2 {
-		hi, lo := hexValue(hex[i]), hexValue(hex[i+1])
+		hi, lo := hexValue(hex[start+i]), hexValue(hex[start+i+1])
 		value := 16*hi + lo
 		switch {
 		case hi >= 0 && lo >= 0:
@@ -133,7 +134,7 @@ func ParseHexString(hex string) (*StringObj, error) {
 		}
 	}
 	if uneven {
-		hi := hexValue(hex[length])
+		hi := hexValue(hex[start+length])
 		switch {
 		case hi >= 0:
 			out = append(out, byte(16*hi))
