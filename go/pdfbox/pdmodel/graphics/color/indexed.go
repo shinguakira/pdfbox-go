@@ -214,9 +214,15 @@ func (c *PDIndexed) ToRawImage(raster *awtimage.Raster) (goimage.Image, error) {
 // BaseColorSpace returns the colour space the table holds colours in.
 func (c *PDIndexed) BaseColorSpace() PDColorSpace { return c.baseColorSpace }
 
-// hival returns the "hival" array element.
+// hival returns the "hival" array element, which has to be a number; anything
+// else panics, naming the type it found.
 func (c *PDIndexed) hival() int {
-	return int(c.array.GetObject(2).(cos.Number).IntValue())
+	entry := c.array.GetObject(2)
+	number, isNumber := entry.(cos.Number)
+	if !isNumber {
+		panic(fmt.Sprintf("color: the hival of an Indexed colour space is a %T, not a number", entry))
+	}
+	return number.IntValue()
 }
 
 // readLookupData reads the lookup table data from the array.

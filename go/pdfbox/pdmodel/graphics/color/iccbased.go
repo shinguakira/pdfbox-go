@@ -56,25 +56,31 @@ func NewPDICCBasedOfStream(stream *cos.Stream) *PDICCBased {
 // resources are for that cache only: the alternate colour space is built
 // without them, as Java builds it.
 func NewPDICCBased(iccArray *cos.Array, resources ResourcesLike) (*PDICCBased, error) {
-	if err := checkArray(iccArray); err != nil {
+	profile, err := checkArray(iccArray)
+	if err != nil {
 		return nil, err
 	}
 	c := &PDICCBased{array: iccArray}
-	c.stream = common.NewPDStream(iccArray.GetObject(1).(*cos.Stream))
+	// Java casts (COSStream) iccArray.getObject(1) here, which checkArray has
+	// already seen to be a stream, so the checked value stands in for the cast.
+	c.stream = common.NewPDStream(profile)
 	if err := c.loadICCProfile(); err != nil {
 		return nil, err
 	}
 	return c, nil
 }
 
-func checkArray(iccArray *cos.Array) error {
+// checkArray is Java's checkArray. It also hands back the stream it has just
+// seen at index 1, which Java's constructor casts a second time.
+func checkArray(iccArray *cos.Array) (*cos.Stream, error) {
 	if iccArray.Size() < 2 {
-		return errors.New("ICCBased colorspace array must have two elements")
+		return nil, errors.New("ICCBased colorspace array must have two elements")
 	}
-	if _, ok := iccArray.GetObject(1).(*cos.Stream); !ok {
-		return errors.New("ICCBased colorspace array must have a stream as second element")
+	profile, isStream := iccArray.GetObject(1).(*cos.Stream)
+	if !isStream {
+		return nil, errors.New("ICCBased colorspace array must have a stream as second element")
 	}
-	return nil
+	return profile, nil
 }
 
 // loadICCProfile takes the alternate colour space, which is what Java's
