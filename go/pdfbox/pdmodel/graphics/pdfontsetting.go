@@ -1,6 +1,8 @@
 package graphics
 
 import (
+	"fmt"
+
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/cos"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/common"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/font"
@@ -63,9 +65,15 @@ func (s *PDFontSetting) SetFont(value font.PDFont) {
 // FontSize returns the size of this setting.
 //
 // Java casts the entry to COSNumber without a check, so a setting whose second
-// entry is missing or is not a number throws; the port asserts the same way.
+// entry is missing or is not a number throws ClassCastException; the panic is
+// that.
 func (s *PDFontSetting) FontSize() float32 {
-	return s.fontSetting.Get(1).(cos.Number).FloatValue()
+	entry := s.fontSetting.Get(1)
+	size, isNumber := entry.(cos.Number)
+	if !isNumber {
+		panic(fmt.Sprintf("graphics: the font size entry is a %T, not a number", entry))
+	}
+	return size.FloatValue()
 }
 
 // SetFontSize sets the size of this setting.
