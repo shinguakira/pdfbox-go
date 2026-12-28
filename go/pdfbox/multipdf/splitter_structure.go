@@ -12,6 +12,7 @@ package multipdf
 // this. See migration/STATUS.md.
 
 import (
+	"fmt"
 	"log/slog"
 
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/cos"
@@ -239,15 +240,28 @@ func (s *Splitter) cloneStructureTree(destinationDocument *pdmodel.PDDocument) e
 
 // clonePageDestination clones a page destination, by copying its array.
 func clonePageDestination(value destination.PageDestination) (destination.PageDestination, error) {
-	clonedDestinationArray := cos.NewArrayOf(value.COSObject().(*cos.Array).ToList())
+	// PDPageDestination.getCOSObject() is declared to return COSArray in Java, so
+	// no cast stands behind this; the port's COSObject answers cos.Base, and a
+	// destination that holds anything else is a defect of the port, which the
+	// panic names.
+	valueBase := value.COSObject()
+	valueArray, isArray := valueBase.(*cos.Array)
+	if !isArray {
+		panic(fmt.Sprintf("multipdf: a page destination holds a %T, not an array", valueBase))
+	}
+	clonedDestinationArray := cos.NewArrayOf(valueArray.ToList())
 	cloned, err := destination.Create(clonedDestinationArray)
 	if err != nil {
 		return nil, err
 	}
 	// Java casts without checking, so a clone that is not a page destination
-	// throws ClassCastException; the port's type assertion panics, which is
-	// that cast.
-	return cloned.(destination.PageDestination), nil
+	// throws ClassCastException; the panic is that cast.
+	pageDestination, isPageDestination := cloned.(destination.PageDestination)
+	if !isPageDestination {
+		panic(fmt.Sprintf("multipdf: the clone of a page destination is a %T, not a page destination",
+			cloned))
+	}
+	return pageDestination, nil
 }
 
 // getSrcParentTreeAsMap flattens the source document's /ParentTree, once for the
@@ -286,7 +300,7 @@ func (s *Splitter) cloneIDTree(destStructTree *logicalstructure.PDStructureTreeR
 		if !s.idSet[key] || val == nil {
 			continue
 		}
-		if dstDict := s.structDictMap[val.COSObject().(*cos.Dictionary)]; dstDict != nil {
+		if dstDict := s.structDictMap[val.NodeDictionary()]; dstDict != nil {
 			destNames[key] = logicalstructure.NewPDStructureElementOf(dstDict)
 		}
 	}
@@ -304,7 +318,7 @@ func (s *Splitter) cloneIDTree(destStructTree *logicalstructure.PDStructureTreeR
 //
 // "needed because getRoleMap() and setRoleMap() have different map types?!"
 func (s *Splitter) cloneRoleMap(srcStructTree, destStructTree *logicalstructure.PDStructureTreeRoot) {
-	srcDict := srcStructTree.COSObject().(*cos.Dictionary).GetCOSDictionary(cos.RoleMap)
+	srcDict := srcStructTree.NodeDictionary().GetCOSDictionary(cos.RoleMap)
 	if srcDict == nil {
 		return
 	}
@@ -314,7 +328,7 @@ func (s *Splitter) cloneRoleMap(srcStructTree, destStructTree *logicalstructure.
 			dstDict.SetItem(key, srcDict.GetItem(key))
 		}
 	}
-	destStructTree.COSObject().(*cos.Dictionary).SetItem(cos.RoleMap, dstDict)
+	destStructTree.NodeDictionary().SetItem(cos.RoleMap, dstDict)
 }
 
 // cloneTreeElement clones a /ParentTree element using the map, so that
@@ -420,7 +434,7 @@ func resourcesOfForm(object *form.PDFormXObject) *pdmodel.PDResources {
 // structParentOf is `ann.getStructParent()`, which PDAnnotationBase has and the
 // port's PDAnnotation interface does not.
 func structParentOf(ann annotation.PDAnnotation) int {
-	return ann.COSObject().(*cos.Dictionary).GetIntDefault(cos.StructParent, -1)
+	return ann.AnnotationDictionary().GetIntDefault(cos.StructParent, -1)
 }
 
 // normalAppearanceStreamOf is `ann.getNormalAppearanceStream()`.

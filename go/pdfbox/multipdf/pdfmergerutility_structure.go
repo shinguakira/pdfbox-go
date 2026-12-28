@@ -48,7 +48,7 @@ func (m *PDFMergerUtility) mergePagesAndStructureTree(cloner *PDFCloneUtility,
 		for page := range destCatalog.Pages().All {
 			page.Dictionary().RemoveItem(cos.StructParents)
 			for ann := range page.Annotations().All {
-				ann.COSObject().(*cos.Dictionary).RemoveItem(cos.StructParent)
+				ann.AnnotationDictionary().RemoveItem(cos.StructParent)
 			}
 		}
 	}
@@ -177,7 +177,7 @@ func (m *PDFMergerUtility) appendPage(cloner *PDFCloneUtility,
 		// PDFBOX-4429: remove bogus StructParent(s)
 		newPage.Dictionary().RemoveItem(cos.StructParents)
 		for ann := range newPage.Annotations().All {
-			ann.COSObject().(*cos.Dictionary).RemoveItem(cos.StructParent)
+			ann.AnnotationDictionary().RemoveItem(cos.StructParent)
 		}
 	}
 	newPage.SetCropBox(page.CropBox())
@@ -383,7 +383,7 @@ func mergeKEntries(cloner *PDFCloneUtility,
 	}
 
 	if dstKArray.Size() == 0 {
-		updateParentEntry(srcKArray, destStructTree.COSObject().(*cos.Dictionary), nil)
+		updateParentEntry(srcKArray, destStructTree.NodeDictionary(), nil)
 		destStructTree.SetK(srcKArray)
 		return nil
 	}
@@ -465,7 +465,7 @@ func mergeIDTree(cloner *PDFCloneUtility,
 		if value == nil {
 			continue
 		}
-		cloned, err := cloner.CloneDictionaryForNewDocument(value.COSObject().(*cos.Dictionary))
+		cloned, err := cloner.CloneDictionaryForNewDocument(value.NodeDictionary())
 		if err != nil {
 			return err
 		}
@@ -486,11 +486,11 @@ func mergeIDTree(cloner *PDFCloneUtility,
 // entry where a key is in both and differs.
 func mergeRoleMap(srcStructTree, destStructTree *logicalstructure.PDStructureTreeRoot,
 	cloner *PDFCloneUtility) error {
-	srcDict := srcStructTree.COSObject().(*cos.Dictionary).GetCOSDictionary(cos.RoleMap)
+	srcDict := srcStructTree.NodeDictionary().GetCOSDictionary(cos.RoleMap)
 	if srcDict == nil {
 		return nil
 	}
-	destDictionary := destStructTree.COSObject().(*cos.Dictionary)
+	destDictionary := destStructTree.NodeDictionary()
 	destDict := destDictionary.GetCOSDictionary(cos.RoleMap)
 	if destDict == nil {
 		cloned, err := cloner.CloneForNewDocument(srcDict)
@@ -542,7 +542,7 @@ func (m *PDFMergerUtility) mergeAcroFormBody(cloner *PDFCloneUtility,
 		if err != nil {
 			return err
 		}
-		destCatalog.COSObject().(*cos.Dictionary).SetItem(cos.AcroForm, cloned)
+		destCatalog.Dictionary().SetItem(cos.AcroForm, cloned)
 		return nil
 	}
 	if srcAcroForm == nil {
@@ -606,14 +606,13 @@ func (m *PDFMergerUtility) acroFormLegacyMode(cloner *PDFCloneUtility,
 
 	// get the destinations root fields. Could be that the entry doesn't exist
 	// or is of wrong type
-	destFields, _ := destAcroForm.COSObject().(*cos.Dictionary).GetItem(cos.Fields).(*cos.Array)
+	destFields, _ := destAcroForm.Dictionary().GetItem(cos.Fields).(*cos.Array)
 	if destFields == nil {
 		destFields = cos.NewArray()
 	}
 
 	for _, srcField := range srcFields {
-		dstField, err := cloner.CloneDictionaryForNewDocument(
-			srcField.COSObject().(*cos.Dictionary))
+		dstField, err := cloner.CloneDictionaryForNewDocument(srcField.FieldDictionary())
 		if err != nil {
 			return err
 		}
@@ -626,7 +625,7 @@ func (m *PDFMergerUtility) acroFormLegacyMode(cloner *PDFCloneUtility,
 		}
 		destFields.Add(dstField)
 	}
-	destAcroForm.COSObject().(*cos.Dictionary).SetItem(cos.Fields, destFields)
+	destAcroForm.Dictionary().SetItem(cos.Fields, destFields)
 	return nil
 }
 
@@ -749,7 +748,7 @@ func updateStructParentEntries(oldPage, newPage *pdmodel.PDPage, structParentOff
 	for _, annot := range newPage.Annotations().ToSlice() {
 		// The port's PDAnnotation interface does not carry StructParent, which
 		// PDAnnotationBase has; the entry is the same one either way.
-		dictionary := annot.COSObject().(*cos.Dictionary)
+		dictionary := annot.AnnotationDictionary()
 		if structParent := dictionary.GetInt(cos.StructParent); structParent >= 0 {
 			dictionary.SetInt(cos.StructParent, structParent+structParentOffset)
 		}
@@ -758,7 +757,7 @@ func updateStructParentEntries(oldPage, newPage *pdmodel.PDPage, structParentOff
 	oldAnnots := oldPage.Annotations().ToSlice()
 	newAnnots := newPage.Annotations().ToSlice()
 	for i := 0; i < len(oldAnnots) && i < len(newAnnots); i++ {
-		objMapping[oldAnnots[i].COSObject().(*cos.Dictionary)] = newAnnots[i].COSObject()
+		objMapping[oldAnnots[i].AnnotationDictionary()] = newAnnots[i].COSObject()
 	}
 	return updateStructParentEntriesOfResources(oldPage.Resources(), newPage.Resources(),
 		structParentOffset, objMapping, visited)
