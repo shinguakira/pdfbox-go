@@ -535,7 +535,13 @@ func facetImagePixels(doc *pdmodel.PDDocument, f *facet) error {
 			row := make([]byte, width*4)
 			for y := 0; y < height; y++ {
 				for px := 0; px < width; px++ {
-					c := color.NRGBAModel.Convert(img.At(bounds.Min.X+px, bounds.Min.Y+y)).(color.NRGBA)
+					converted := color.NRGBAModel.Convert(img.At(bounds.Min.X+px, bounds.Min.Y+y))
+					c, isNRGBA := converted.(color.NRGBA)
+					if !isNRGBA {
+						// The Java oracle reads the row with getRGB, so no cast stands
+						// behind this; the model always answers an NRGBA.
+						panic(fmt.Sprintf("corpus: NRGBAModel converted a pixel to a %T, not an NRGBA", converted))
+					}
 					row[px*4], row[px*4+1], row[px*4+2], row[px*4+3] = c.A, c.R, c.G, c.B
 				}
 				sum.Write(row)
