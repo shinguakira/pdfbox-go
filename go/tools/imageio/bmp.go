@@ -146,7 +146,14 @@ func rgb8At(img image.Image, x, y int) (byte, byte, byte) {
 
 // isWhite reports whether a pixel is nearer white than black, which is what a
 // one-bit format has to decide for every pixel it is given.
+//
+// This is the port's own code and has no Java cast behind it; GrayModel always
+// answers a Gray, so the check cannot fail.
 func isWhite(img image.Image, x, y int) bool {
-	grey := color.GrayModel.Convert(img.At(x, y)).(color.Gray)
+	converted := color.GrayModel.Convert(img.At(x, y))
+	grey, isGrey := converted.(color.Gray)
+	if !isGrey {
+		panic(fmt.Sprintf("imageio: GrayModel converted a pixel to a %T, not a Gray", converted))
+	}
 	return grey.Y >= 128
 }
