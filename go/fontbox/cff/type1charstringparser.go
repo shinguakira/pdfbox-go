@@ -107,12 +107,12 @@ func (p *Type1CharStringParser) processCallSubr(subrs [][]byte, sequence []any) 
 	// callsubr command
 	obj := sequence[len(sequence)-1]
 	sequence = sequence[:len(sequence)-1]
-	if !isInteger(obj) {
+	operand, isInt := obj.(int)
+	if !isInt {
 		slog.Warn("Parameter for CALLSUBR is ignored, integer expected",
 			"parameter", obj, "glyph", p.currentGlyph, "font", p.fontName)
 		return sequence, nil
 	}
-	operand := obj.(int)
 
 	if operand >= 0 && operand < len(subrs) {
 		subrBytes := subrs[operand]
@@ -145,8 +145,8 @@ func (p *Type1CharStringParser) processCallOtherSubr(input DataInput, sequence [
 
 	// Java casts both to Integer and throws ClassCastException on anything
 	// else, which is unchecked.
-	othersubrNum := sequence[len(sequence)-1].(int)
-	numArgs := sequence[len(sequence)-2].(int)
+	othersubrNum := integerOf(sequence[len(sequence)-1])
+	numArgs := integerOf(sequence[len(sequence)-2])
 	sequence = sequence[:len(sequence)-2]
 
 	// othersubrs 0-3 have their own semantics
@@ -230,16 +230,32 @@ func removeInteger(sequence []any) (int, []any, error) {
 	if value, ok := item.(int); ok {
 		return value, sequence, nil
 	}
-	command := item.(*CharStringCommand)
+	// Java casts the item to CharStringCommand, which throws ClassCastException
+	// for anything else; that is unchecked, so the panic is that.
+	command, isCommand := item.(*CharStringCommand)
+	if !isCommand {
+		panic(fmt.Sprintf("cff: %T is neither an integer nor a command", item))
+	}
 
 	// div
 	if command.Type1KeyWord() == Type1DIV {
-		a := sequence[len(sequence)-1].(int)
-		b := sequence[len(sequence)-2].(int)
+		a := integerOf(sequence[len(sequence)-1])
+		b := integerOf(sequence[len(sequence)-2])
 		sequence = sequence[:len(sequence)-2]
 		return b / a, sequence, nil
 	}
 	return 0, sequence, fmt.Errorf("Unexpected char string command: %v", command.Type1KeyWord())
+}
+
+// integerOf is the cast Java writes on an entry of a charstring sequence:
+// (Integer) entry. It throws ClassCastException for anything else, which is
+// unchecked, so the panic is that; it names the type it was handed.
+func integerOf(entry any) int {
+	value, isInt := entry.(int)
+	if !isInt {
+		panic(fmt.Sprintf("cff: %T is not an integer", entry))
+	}
+	return value
 }
 
 func (p *Type1CharStringParser) readCommand(input DataInput, b0 int) (*CharStringCommand, error) {
