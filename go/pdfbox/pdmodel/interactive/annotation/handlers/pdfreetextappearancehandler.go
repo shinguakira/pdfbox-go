@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"fmt"
 	"log/slog"
 	"math"
 	"regexp"
@@ -493,7 +494,13 @@ func lastOperatorArguments(defaultAppearance string,
 			arguments = cos.NewArray()
 			continue
 		}
-		arguments.Add(token.(cos.Base))
+		// Java casts the token to COSBase without a check, so anything else
+		// throws ClassCastException; the panic is that.
+		base, isBase := token.(cos.Base)
+		if !isBase {
+			panic(fmt.Sprintf("handlers: %T is not a COSBase", token))
+		}
+		arguments.Add(base)
 	}
 	if matchedOp == nil {
 		// extractFontDetails reads the arguments even where no Tf was found:
