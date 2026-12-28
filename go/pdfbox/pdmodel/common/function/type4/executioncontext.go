@@ -12,11 +12,71 @@ import "fmt"
 type ExecutionContext struct {
 	operators *Operators
 	stack     []any
+
+	depth                int
+	maxInstructions      int64
+	executedInstructions int64
 }
+
+// The limits PDFBOX-6362 put on what a Type 4 function may do.
+const (
+	// The PDF specification limits the operand stack to 100 entries, be more
+	// lenient
+	maxStackSize = 1000
+
+	// Procedures are nested as deep as their braces, unless they are executed
+	// from the stack
+	maxDepth = 100
+
+	// Without procedures executed from the stack, each instruction is executed
+	// at most once
+	maxExecutionsPerInstruction = 10
+)
 
 // NewExecutionContext returns a context over an empty stack.
 func NewExecutionContext(operatorSet *Operators) *ExecutionContext {
 	return &ExecutionContext{operators: operatorSet}
+}
+
+// enterSequence is called before the given instruction sequence is executed. The
+// executed instructions of the outermost sequence and of all sequences it
+// executes are limited in proportion to the size of the outermost sequence.
+//
+// Java throws IllegalStateException, which is unchecked, if the sequences are
+// nested too deep; the port panics with an error wrapping ErrIllegalState.
+func (c *ExecutionContext) enterSequence(sequence *InstructionSequence) {
+	if c.depth == 0 {
+		c.maxInstructions = int64(maxExecutionsPerInstruction) *
+			int64(sequence.getInstructionCount())
+		c.executedInstructions = 0
+	}
+	c.depth++
+	if c.depth > maxDepth {
+		panic(fmt.Errorf("type4: %w: procedures are nested deeper than %d levels",
+			ErrIllegalState, maxDepth))
+	}
+}
+
+// leaveSequence is called after an instruction sequence has been executed.
+func (c *ExecutionContext) leaveSequence() {
+	c.depth--
+}
+
+// instructionExecuted is called after each executed instruction.
+//
+// Java throws IllegalStateException, which is unchecked, if too many
+// instructions have been executed or the stack has become too large; the port
+// panics with an error wrapping ErrIllegalState.
+func (c *ExecutionContext) instructionExecuted() {
+	c.executedInstructions++
+	if c.executedInstructions > c.maxInstructions {
+		panic(fmt.Errorf("type4: %w: more than %d instructions executed",
+			ErrIllegalState, c.maxInstructions))
+	}
+	if len(c.stack) > maxStackSize {
+		panic(fmt.Errorf("type4: %w: stack has more than %d entries",
+			ErrIllegalState, maxStackSize))
+	}
 }
 
 // Stack returns the operand stack.

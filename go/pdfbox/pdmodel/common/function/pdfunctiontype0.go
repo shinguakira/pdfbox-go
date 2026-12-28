@@ -1,7 +1,9 @@
 package function
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 
@@ -29,16 +31,18 @@ var _ PDFunction = (*PDFunctionType0)(nil)
 
 // NewPDFunctionType0 creates a sampled function from its stream.
 func NewPDFunctionType0(function cos.Base) *PDFunctionType0 {
-	return &PDFunctionType0{pdFunctionBase: newPDFunctionBase(function)}
+	return &PDFunctionType0{pdFunctionBase: newPDFunctionBase(function, "PDFunctionType0")}
 }
 
-// FunctionType returns 0.
-func (f *PDFunctionType0) FunctionType() int { return 0 }
-
-// Size returns the /Size array, the number of samples along each input.
+// Size returns the /Size array, the number of samples along each input, or an
+// empty array where the function has none. Java answered null for it until
+// PDFBOX-5660.
 func (f *PDFunctionType0) Size() *cos.Array {
 	if f.size == nil {
 		f.size = f.COSDictionary().GetCOSArray(cos.Size)
+		if f.size == nil {
+			f.size = cos.NewArray()
+		}
 	}
 	return f.size
 }
@@ -87,10 +91,11 @@ func (f *PDFunctionType0) decodeValues() *cos.Array {
 }
 
 // EncodeForParameter returns the /Encode range of input paramNum, or nil where
-// the array is too short.
+// the array is too short to hold it. A range takes two entries, so an array of
+// odd length does not hold the one its last entry would start: PDFBOX-6333.
 func (f *PDFunctionType0) EncodeForParameter(paramNum int) *common.PDRange {
 	encodeValues := f.encodeValues()
-	if encodeValues != nil && encodeValues.Size() >= paramNum*2+1 {
+	if encodeValues != nil && encodeValues.Size() >= paramNum*2+2 {
 		return common.NewPDRangeOfIndex(encodeValues, paramNum)
 	}
 	return nil
@@ -103,10 +108,10 @@ func (f *PDFunctionType0) SetEncodeValues(encodeValues *cos.Array) {
 }
 
 // DecodeForParameter returns the /Decode range of output paramNum, or nil where
-// the array is too short.
+// the array is too short to hold it, as EncodeForParameter does: PDFBOX-6333.
 func (f *PDFunctionType0) DecodeForParameter(paramNum int) *common.PDRange {
 	decodeValues := f.decodeValues()
-	if decodeValues != nil && decodeValues.Size() >= paramNum*2+1 {
+	if decodeValues != nil && decodeValues.Size() >= paramNum*2+2 {
 		return common.NewPDRangeOfIndex(decodeValues, paramNum)
 	}
 	return nil
@@ -154,16 +159,16 @@ func (r *rinterpol) rinterpol(coord []int, step int) []float32 {
 		// leaf
 		if r.inPrev[step] == r.inNext[step] {
 			coord[step] = r.inPrev[step]
-			tmpSample := r.f.getSamples()[r.calcSampleIndex(coord)]
+			tmpSample := r.getSample(r.calcSampleIndex(coord))
 			for i := 0; i < r.numberOfOutputValues; i++ {
 				resultSample[i] = float32(tmpSample[i])
 			}
 			return resultSample
 		}
 		coord[step] = r.inPrev[step]
-		sample1 := r.f.getSamples()[r.calcSampleIndex(coord)]
+		sample1 := r.getSample(r.calcSampleIndex(coord))
 		coord[step] = r.inNext[step]
-		sample2 := r.f.getSamples()[r.calcSampleIndex(coord)]
+		sample2 := r.getSample(r.calcSampleIndex(coord))
 		for i := 0; i < r.numberOfOutputValues; i++ {
 			resultSample[i] = interpolate(r.in[step], float32(r.inPrev[step]),
 				float32(r.inNext[step]), float32(sample1[i]), float32(sample2[i]))
@@ -186,59 +191,118 @@ func (r *rinterpol) rinterpol(coord []int, step int) []float32 {
 	return resultSample
 }
 
+// calcSampleIndex calculates the array index (structure described in p.171 PDF
+// spec 1.7) in multiple dimensions.
+//
+// Java does this in int, and `sizeProduct *= sizeValues[i]` multiplies as float
+// and narrows the product back to int, so a product that does not fit saturates
+// and the index sum wraps. A wrapped index can be negative, which getSample
+// answers with zeros; Go's 64-bit int would carry on to an index of the wrong
+// size instead. The division is a float division too, so a size of zero gives
+// infinity or NaN, which the narrowing turns into the largest int or 0, where
+// Go's integer division by zero panics; and the sizes are real numbers, so
+// 2.9 is not 2 until the product has been divided by it.
 func (r *rinterpol) calcSampleIndex(vector []int) int {
 	// inspiration: http://stackoverflow.com/a/12113479/535646
 	// but used in reverse
 	sizeValues := r.f.Size().ToFloatArray()
-	index := 0
-	sizeProduct := 1
+	var index int32
+	var sizeProduct int32 = 1
 	dimension := len(vector)
 	for i := dimension - 2; i >= 0; i-- {
-		sizeProduct *= int(sizeValues[i])
+		sizeProduct = javaIntOfFloat(float32(sizeProduct) * sizeValues[i])
 	}
 	for i := dimension - 1; i >= 0; i-- {
-		index += sizeProduct * vector[i]
+		index += sizeProduct * int32(vector[i])
 		if i-1 >= 0 {
-			sizeProduct /= int(sizeValues[i-1])
+			sizeProduct = javaIntOfFloat(float32(sizeProduct) / sizeValues[i-1])
 		}
 	}
-	return index
+	return int(index)
 }
 
-// getSamples reads the sample table out of the stream, once.
+// getSample gets a sample of this function.
 //
-// Java holds it on the outer class and the inner class fills it, so the port
-// puts it on the function too.
+// A sample the stream does not hold, or an index that does not reach one, is an
+// all zero sample.
+func (r *rinterpol) getSample(index int) []int {
+	allSamples := r.f.getSamples()
+	if index < 0 || index >= len(allSamples) {
+		return make([]int, r.numberOfOutputValues)
+	}
+	return allSamples[index]
+}
+
+// javaIntOfFloat is Java's (int) of a float: truncated towards zero, held to
+// the int range, and zero for NaN.
+func javaIntOfFloat(value float32) int32 {
+	return javaIntOfDouble(float64(value))
+}
+
+// javaIntOfDouble is Java's (int) of a double.
+func javaIntOfDouble(value float64) int32 {
+	switch {
+	case value != value: // NaN
+		return 0
+	case value >= math.MaxInt32:
+		return math.MaxInt32
+	case value <= math.MinInt32:
+		return math.MinInt32
+	}
+	return int32(value)
+}
+
+// getSamples gets all the sample values of this function that are in the sample
+// stream, reading them once.
+//
+// Java holds the table on the outer class and the inner class fills it, so the
+// port puts it on the function too.
+//
+// The table is no longer as long as /Size says (PDFBOX-6385): a /Size is
+// whatever the PDF claims, and a function that claims a million samples over an
+// empty stream took the memory of a million before. Only the samples the
+// stream holds are allocated, and getSample answers zeros for the others.
 func (f *PDFunctionType0) getSamples() [][]int {
 	if f.samples != nil {
 		return f.samples
 	}
-	arraySize := 1
+	var arraySize int64 = 1
 	nIn := f.NumberOfInputParameters()
 	nOut := f.NumberOfOutputParameters()
 	sizes := f.Size()
 	for i := 0; i < nIn; i++ {
-		arraySize *= sizes.GetInt(i)
-	}
-	f.samples = make([][]int, arraySize)
-	for i := range f.samples {
-		f.samples[i] = make([]int, nOut)
+		arraySize = min(arraySize*int64(max(sizes.GetInt(i), 0)), math.MaxInt32)
 	}
 	bitsPerSample := f.BitsPerSample()
-	index := 0
+	data, err := f.PDStream().ToByteArray()
+	if err != nil {
+		slog.Error("function: IOException while reading the sample values of this function.",
+			"err", err)
+		data = []byte{}
+	}
+	// allocate only the samples that are in the stream, not all declared by /Size
+	var available int64
+	if bitsPerSample > 0 && nOut > 0 {
+		available = int64(len(data)) * 8 / (int64(bitsPerSample) * int64(nOut))
+	}
+	if available < arraySize {
+		slog.Error(fmt.Sprintf("function: The sample stream of this function has %d of %d "+
+			"samples, the missing ones are 0", available, arraySize))
+	}
+	localSamples := make([][]int, min(arraySize, available))
+	for i := range localSamples {
+		localSamples[i] = make([]int, nOut)
+	}
 	// Java logs an IOException here and returns the samples it read; the port
 	// does the same, so a truncated stream leaves the rest of the table zero.
+	// The reads stay inside the data, so there is none to log in practice.
 	if err := func() error {
-		is, err := f.PDStream().CreateInputStream()
-		if err != nil {
-			return err
-		}
 		// PDF spec 1.7 p.171:
 		// Each sample value is represented as a sequence of BitsPerSample bits.
 		// Successive values are adjacent in the bit stream; there is no padding
 		// at byte boundaries.
-		mciis := newSampleBitReader(is)
-		for i := 0; i < arraySize; i++ {
+		mciis := newSampleBitReader(bytes.NewReader(data))
+		for _, sample := range localSamples {
 			for k := 0; k < nOut; k++ {
 				// TODO will this cast work properly for 32 bitsPerSample or
 				// should we use long[]?
@@ -246,15 +310,15 @@ func (f *PDFunctionType0) getSamples() [][]int {
 				if err != nil {
 					return err
 				}
-				f.samples[index][k] = int(int32(bits))
+				sample[k] = int(int32(bits))
 			}
-			index++
 		}
 		return nil
 	}(); err != nil {
 		slog.Error("function: IOException while reading the sample values of this function.",
 			"err", err)
 	}
+	f.samples = localSamples
 	return f.samples
 }
 
@@ -282,8 +346,8 @@ func (f *PDFunctionType0) Eval(input []float32) ([]float32, error) {
 		input[i] = clipToRange(input[i], min, max)
 		input[i] = interpolate(input[i], min, max, encodeValues.Min(), encodeValues.Max())
 		input[i] = clipToRange(input[i], 0, sizeValues[i]-1)
-		inputPrev[i] = int(math.Floor(float64(input[i])))
-		inputNext[i] = int(math.Ceil(float64(input[i])))
+		inputPrev[i] = int(javaIntOfDouble(math.Floor(float64(input[i]))))
+		inputNext[i] = int(javaIntOfDouble(math.Ceil(float64(input[i]))))
 	}
 
 	outputValues := newRinterpol(f, input, inputPrev, inputNext).rinterpolate()

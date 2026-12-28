@@ -1,7 +1,6 @@
 package font
 
 import (
-	"bytes"
 	"math"
 
 	"github.com/shinguakira/pdfbox-go/go/awt/geom"
@@ -173,16 +172,6 @@ func (f *PDType3Font) Height(code int) (float32, error) {
 // encodeCodePoint panics: a Type 3 font cannot be written to.
 func (f *PDType3Font) encodeCodePoint(unicode int) ([]byte, error) {
 	panic("Not implemented: Type3")
-}
-
-// ReadCode reads one character code from the stream.
-func (f *PDType3Font) ReadCode(in *bytes.Reader) (int, error) {
-	b, err := in.ReadByte()
-	if err != nil {
-		// Java's InputStream.read returns -1 at the end rather than throwing.
-		return -1, nil
-	}
-	return int(b), nil
 }
 
 // FontMatrix returns the transform from glyph space to text space, which a

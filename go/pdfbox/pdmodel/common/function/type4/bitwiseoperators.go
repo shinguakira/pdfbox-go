@@ -61,9 +61,13 @@ func (bitshiftOperator) Execute(context *ExecutionContext) {
 	int1 := context.PopInt()
 	if shift < 0 {
 		// Java's >> is arithmetic, and Go's is too for a signed left operand.
-		context.Push(int1 >> uint(-shift))
+		// Java also reads only the low five bits of the distance, and Go does
+		// not, so the distance is masked: `1 32 bitshift` is 1. Math.abs of
+		// Integer.MIN_VALUE is Integer.MIN_VALUE, and -shift wraps to it as well,
+		// which is a distance of 0.
+		context.Push(int1 >> (uint32(-shift) & 31))
 	} else {
-		context.Push(int1 << uint(shift))
+		context.Push(int1 << (uint32(shift) & 31))
 	}
 }
 
@@ -83,10 +87,10 @@ func (notOperator) Execute(context *ExecutionContext) {
 	case bool:
 		context.Push(!v)
 	case int32:
-		// Java writes -int1 here, which is the arithmetic negation and not the
-		// bitwise complement PostScript's `not` is defined as: PDF
-		// 32000-1:2008 table 42, and the PostScript Language Reference before
-		// it. See migration/JAVA-BUGS.md 29.
+		// Java writes ~int1 here since PDFBOX-6331, the bitwise complement
+		// PostScript's `not` is defined as: PDF 32000-1:2008 table 42, and the
+		// PostScript Language Reference before it. It wrote -int1 before, which
+		// is the arithmetic negation.
 		context.Push(^v)
 	default:
 		// Java throws ClassCastException, which is unchecked.

@@ -20,6 +20,7 @@ import (
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/multipdf"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/common"
+	graphicsform "github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/graphics/form"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/graphics/image"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/interactive/form"
 	"github.com/shinguakira/pdfbox-go/go/pdfio"
@@ -214,15 +215,18 @@ func TestMergeBogusStructParents2(t *testing.T) {
 }
 
 // parentTreeOf reads a document's parent tree as the map Java's
-// PDFMergerUtility.getNumberTreeAsMap answers, with its smallest and largest
-// key, which is what every case below asserts on.
+// PDNumberTreeNode.getTreeAsMap answers, with its smallest and largest key,
+// which is what every case below asserts on.
 func parentTreeOf(t *testing.T, document *pdmodel.PDDocument) (
 	size, min, max, nextKey int) {
 	t.Helper()
 	root := structureTreeRootOf(t, document)
-	tree, err := multipdf.GetNumberTreeAsMap(root.ParentTree())
-	if err != nil {
-		t.Fatalf("GetNumberTreeAsMap: %v", err)
+	tree := map[int]common.COSObjectable{}
+	if parentTree := root.ParentTree(); parentTree != nil {
+		var err error
+		if tree, err = parentTree.TreeAsMap(); err != nil {
+			t.Fatalf("getTreeAsMap: %v", err)
+		}
 	}
 	min, max = -1, -1
 	for key := range tree {
@@ -462,5 +466,120 @@ func TestPDFBox515(t *testing.T) {
 	}
 	if got := rendered.Bounds(); got.Dx() != 909 || got.Dy() != 233 {
 		t.Errorf("the buried image is %dx%d, want 909x233", got.Dx(), got.Dy())
+	}
+}
+
+// formIn is `(PDFormXObject) resources.getXObject(COSName.getPDFName(name))`.
+// A transparency group is a PDFormXObject in Java, so the cast holds for it
+// too; here it is the form the group embeds.
+func formIn(t *testing.T, resources *pdmodel.PDResources, name string) *graphicsform.PDFormXObject {
+	t.Helper()
+	xobject, err := resources.GetXObject(cos.GetPDFName(name))
+	if err != nil {
+		t.Fatalf("getXObject(%s): %v", name, err)
+	}
+	switch typed := xobject.(type) {
+	case *graphicsform.PDFormXObject:
+		return typed
+	case *graphicsform.PDTransparencyGroup:
+		return &typed.PDFormXObject
+	}
+	t.Fatalf("XObject %s is a %T, want a form", name, xobject)
+	return nil
+}
+
+// resourcesOfForm is `form.getResources()`.
+func resourcesOfForm(t *testing.T, formXObject *graphicsform.PDFormXObject) *pdmodel.PDResources {
+	t.Helper()
+	resources, isResources := formXObject.Resources().(*pdmodel.PDResources)
+	if !isResources {
+		t.Fatalf("the resources of the form are a %T, want PDResources", formXObject.Resources())
+	}
+	return resources
+}
+
+// TestMappingXObjects is testMappingXObjects, PDFBOX-6301: "check that form
+// XObjects are getting mapped." The sample merged with itself must give each
+// form of the second copy the /StructParents of the first one's plus half of
+// /ParentTreeNextKey, and every one of them must be a key of the parent tree.
+func TestMappingXObjects(t *testing.T) {
+	const name = "PDFBOX-6301-octopdf-sample.pdf"
+	original := loadDownloaded(t, name)
+	checkWithNumberTree(t, original)
+	original.Close()
+
+	merged := filepath.Join(t.TempDir(), "PDFBOX-6301-octopdf-sample-merged3.pdf")
+	merger := multipdf.NewPDFMergerUtility()
+	merger.AddSourceFile(targetPDFDir + name)
+	merger.AddSourceFile(targetPDFDir + name)
+	merger.SetDestinationFileName(merged)
+	if err := merger.MergeDocuments(); err != nil {
+		t.Fatalf("MergeDocuments: %v", err)
+	}
+
+	doc := loadFile(t, merged)
+	defer doc.Close()
+	structureTreeRoot := structureTreeRootOf(t, doc)
+	parentTreeNextKey := structureTreeRoot.ParentTreeNextKey()
+	parentTree, err := structureTreeRoot.ParentTree().TreeAsMap()
+	if err != nil {
+		t.Fatalf("getTreeAsMap: %v", err)
+	}
+	keySet := func(key int) bool { _, found := parentTree[key]; return found }
+	if len(parentTree) != 16*2 { // original file has 16 elements
+		t.Errorf("the parent tree holds %d entries, want %d", len(parentTree), 16*2)
+	}
+	if parentTreeNextKey != 16*2 { // original file has 16 elements
+		t.Errorf("/ParentTreeNextKey is %d, want %d", parentTreeNextKey, 16*2)
+	}
+	checkWithNumberTree(t, doc)
+
+	page1, page2, page3, page4 := doc.Page(0), doc.Page(1), doc.Page(2), doc.Page(3)
+	if got := page1.StructParents(); got != 1 {
+		t.Errorf("page 1 has /StructParents %d, want 1", got)
+	}
+	if got := page2.StructParents(); got != 13 {
+		t.Errorf("page 2 has /StructParents %d, want 13", got)
+	}
+	if got, want := page3.StructParents(), page1.StructParents()+parentTreeNextKey/2; got != want {
+		t.Errorf("page 3 has /StructParents %d, want %d", got, want)
+	}
+	if got, want := page4.StructParents(), page2.StructParents()+parentTreeNextKey/2; got != want {
+		t.Errorf("page 4 has /StructParents %d, want %d", got, want)
+	}
+
+	r8 := formIn(t, page1.Resources(), "R8")
+	r9 := formIn(t, page1.Resources(), "R9")
+	r10 := formIn(t, resourcesOfForm(t, r9), "R10")
+	for formName, formXObject := range map[string]*graphicsform.PDFormXObject{"R8": r8, "R9": r9, "R10": r10} {
+		if !keySet(formXObject.StructParents()) {
+			t.Errorf("the /StructParents %d of %s is not a key of the parent tree",
+				formXObject.StructParents(), formName)
+		}
+	}
+	if got := r8.StructParents(); got != 0 {
+		t.Errorf("R8 has /StructParents %d, want 0", got)
+	}
+	if got := r9.StructParents(); got != 2 {
+		t.Errorf("R9 has /StructParents %d, want 2", got)
+	}
+	if got := r10.StructParents(); got != 3 {
+		t.Errorf("R10 has /StructParents %d, want 3", got)
+	}
+
+	r8b := formIn(t, page3.Resources(), "R8")
+	r9b := formIn(t, page3.Resources(), "R9")
+	r10b := formIn(t, resourcesOfForm(t, r9b), "R10")
+	for _, pair := range []struct {
+		formName      string
+		first, second *graphicsform.PDFormXObject
+	}{{"R8", r8, r8b}, {"R9", r9, r9b}, {"R10", r10, r10b}} {
+		if got, want := pair.second.StructParents(), pair.first.StructParents()+parentTreeNextKey/2; got != want {
+			t.Errorf("%s of page 3 has /StructParents %d, want %d", pair.formName, got, want)
+		}
+		if !keySet(pair.second.StructParents()) {
+			t.Errorf("the /StructParents %d of %s of page 3 is not a key of the parent tree",
+				pair.second.StructParents(), pair.formName)
+		}
 	}
 }

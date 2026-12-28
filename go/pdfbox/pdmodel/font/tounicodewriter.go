@@ -208,13 +208,10 @@ func allowCodeRange(prev, next int) bool {
 // allowDestinationRange returns true if the code points represented by the
 // strings are sequential and differ only in the low-order byte.
 //
-// Java checks only prev for being a single code point, so a one-character
-// destination followed by a longer one extends the range and everything after
-// the first character of the longer one is lost --- 0x400 to "a" and 0x401 to
-// "bc" becomes the range 0x400..0x401 starting at "a", and 0x401 then decodes
-// to "b". Both sides are checked here: a range is one destination the reader
-// increments, so it holds only where every destination in it is one code
-// point. See migration/JAVA-BUGS.md 33.
+// Java checks both strings for being a single code point since PDFBOX-6321. It
+// checked only prev before, so a one-character destination followed by a longer
+// one extended the range and everything after the first character of the longer
+// one was lost.
 func allowDestinationRange(prev, next string) bool {
 	if prev == "" || next == "" {
 		return false
@@ -224,7 +221,8 @@ func allowDestinationRange(prev, next string) bool {
 
 	// Allow the new destination string if:
 	// 1. It is sequential with the previous one and differs only in the low-order byte
-	// 2. Neither string is more than one code point
+	// 2. The previous string is a single code point
+	// 3. The next string is a single code point
 	return allowCodeRange(int(prevCode), int(nextCode)) &&
 		utf8.RuneCountInString(prev) == 1 &&
 		utf8.RuneCountInString(next) == 1

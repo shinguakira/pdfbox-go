@@ -8,10 +8,13 @@ package tools
 import (
 	"flag"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
+	pdfbox "github.com/shinguakira/pdfbox-go/go/pdfbox"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/multipdf"
+	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel"
 )
 
 // OverlayPDF adds an overlay to a PDF document.
@@ -28,6 +31,8 @@ type OverlayPDF struct {
 	specificPageOverlayFile pageOverlays
 	defaultOverlay          string
 	position                string
+	password                string
+	ownerPassword           optionalString
 	infile                  string
 	outfile                 string
 }
@@ -42,13 +47,13 @@ func NewOverlayPDF() *OverlayPDF {
 	}
 }
 
-// Name is @Command(name = "overlaypdf").
-func (o *OverlayPDF) Name() string { return "overlaypdf" }
+// Name is @Command(name = "overlay").
+func (o *OverlayPDF) Name() string { return "overlay" }
 
 // Header is @Command(header = ...).
 func (o *OverlayPDF) Header() string { return "Adds an overlay to a PDF document" }
 
-// Flags declares the eleven options.
+// Flags declares the thirteen options.
 func (o *OverlayPDF) Flags(set *flag.FlagSet) {
 	set.StringVar(&o.oddPageOverlay, "odd", "", "overlay file used for odd pages")
 	set.StringVar(&o.evenPageOverlay, "even", "", "overlay file used for even pages")
@@ -63,6 +68,9 @@ func (o *OverlayPDF) Flags(set *flag.FlagSet) {
 	set.StringVar(&o.defaultOverlay, "default", "", "the default overlay file")
 	set.StringVar(&o.position, "position", "BACKGROUND",
 		"where to put the overlay file: FOREGROUND or BACKGROUND (default: BACKGROUND)")
+	set.StringVar(&o.password, "password", "", "the password to decrypt the documents.")
+	set.Var(&o.ownerPassword, "ownerPassword",
+		"the owner password of the documents, which the output keeps as owner password.")
 	set.StringVar(&o.infile, "i", "", "the PDF input file")
 	set.StringVar(&o.infile, "input", "", "the PDF input file")
 	set.StringVar(&o.outfile, "o", "", "the PDF output file")
@@ -84,10 +92,14 @@ func (o *OverlayPDF) validate(set *flag.FlagSet) error {
 	return nil
 }
 
+// overlayInput is one document the command opened, and the file it came from.
+type overlayInput struct {
+	document *pdmodel.PDDocument
+	file     string
+}
+
 // Call overlays the document and writes out the result.
 func (o *OverlayPDF) Call() int {
-	retcode := ExitOK
-
 	overlayer := multipdf.NewOverlay()
 	position, err := overlayPosition(o.position)
 	if err != nil {
@@ -95,47 +107,133 @@ func (o *OverlayPDF) Call() int {
 		return 4
 	}
 	overlayer.SetOverlayPosition(position)
-
-	for _, each := range []struct {
-		file string
-		set  func(string)
-	}{
-		{o.firstPageOverlay, overlayer.SetFirstPageOverlayFile},
-		{o.lastPageOverlay, overlayer.SetLastPageOverlayFile},
-		{o.oddPageOverlay, overlayer.SetOddPageOverlayFile},
-		{o.evenPageOverlay, overlayer.SetEvenPageOverlayFile},
-		{o.useAllPages, overlayer.SetAllPagesOverlayFile},
-		{o.defaultOverlay, overlayer.SetDefaultOverlayFile},
-		{o.infile, overlayer.SetInputFile},
-	} {
-		if each.file != "" {
-			each.set(absolutePath(each.file))
-		}
-	}
 	overlayer.SetAdjustRotation(o.adjustRotation)
 
-	if err := o.overlay(overlayer); err != nil {
-		o.reportOverlayError(err)
-		retcode = 4
-	}
+	encryption := newOutputEncryption(o.password, &o.ownerPassword)
+	// the input document comes first, the overlay documents follow
+	var documents []overlayInput
+	retcode := o.overlay(overlayer, encryption, &documents)
+
 	// close the input files AFTER saving the resulting file as some
 	// streams are shared among the input and the output files
-	if err := overlayer.Close(); err != nil {
-		o.reportOverlayError(err)
-		retcode = 4
+	for _, each := range documents {
+		if err := each.document.Close(); err != nil {
+			o.reportOverlayError(err)
+			// Java sets its retcode here, and a return inside the try has chosen
+			// its value already: only a run that got to the end answers it.
+			if retcode == ExitOK {
+				retcode = 4
+			}
+		}
 	}
 	return retcode
 }
 
-// overlay is the body of Java's try-with-resources, whose resource is the
-// result document: it is closed however the save goes.
-func (o *OverlayPDF) overlay(overlayer *multipdf.Overlay) error {
-	result, err := overlayer.Overlay(o.specificPageOverlayFile)
+// overlay is the body of Java's try, and answers its exit code: 1 for the
+// refusals, and 4 for a failure, after the message.
+func (o *OverlayPDF) overlay(overlayer *multipdf.Overlay, encryption *outputEncryption,
+	documents *[]overlayInput) int {
+	input, err := o.loadPDF(o.infile, documents)
 	if err != nil {
-		return err
+		return o.failed(err)
 	}
-	defer result.Close()
-	return result.SaveToFile(o.outfile)
+	overlayer.SetInputPDF(input)
+	for _, each := range []struct {
+		file string
+		set  func(*pdmodel.PDDocument)
+	}{
+		{o.firstPageOverlay, overlayer.SetFirstPageOverlayPDF},
+		{o.lastPageOverlay, overlayer.SetLastPageOverlayPDF},
+		{o.oddPageOverlay, overlayer.SetOddPageOverlayPDF},
+		{o.evenPageOverlay, overlayer.SetEvenPageOverlayPDF},
+		{o.useAllPages, overlayer.SetAllPagesOverlayPDF},
+		{o.defaultOverlay, overlayer.SetDefaultOverlayPDF},
+	} {
+		if each.file == "" {
+			continue
+		}
+		document, err := o.loadPDF(each.file, documents)
+		if err != nil {
+			return o.failed(err)
+		}
+		each.set(document)
+	}
+
+	// A file named for several pages is opened once. Java walks a HashMap, which
+	// holds small page numbers in ascending order, and so does this.
+	specificPageOverlays := map[int]*pdmodel.PDDocument{}
+	specificPageDocuments := map[string]*pdmodel.PDDocument{}
+	pages := make([]int, 0, len(o.specificPageOverlayFile))
+	for page := range o.specificPageOverlayFile {
+		pages = append(pages, page)
+	}
+	sort.Ints(pages)
+	for _, page := range pages {
+		file := o.specificPageOverlayFile[page]
+		document := specificPageDocuments[file]
+		if document == nil {
+			document, err = o.loadPDF(file, documents)
+			if err != nil {
+				return o.failed(err)
+			}
+			specificPageDocuments[file] = document
+		}
+		specificPageOverlays[page] = document
+	}
+
+	for _, each := range *documents {
+		if o.ownerPassword.given() {
+			owner, err := isOwner(each.document)
+			if err != nil {
+				return o.failed(err)
+			}
+			if !owner {
+				o.printlnErr("Error: The owner password is not correct for " + each.file)
+				return 1
+			}
+		}
+		permission := each.document.CurrentAccessPermission()
+		if each.document == input && !permission.CanModify() {
+			o.printlnErr("You do not have permission to modify " + each.file)
+			return 1
+		}
+		if each.document != input && !permission.CanExtractContent() {
+			o.printlnErr("You do not have permission to use " + each.file + " as overlay")
+			return 1
+		}
+		if err := encryption.addInput(each.document); err != nil {
+			return o.failed(err)
+		}
+	}
+
+	result, err := overlayer.OverlayDocuments(specificPageOverlays)
+	if err != nil {
+		return o.failed(err)
+	}
+	if err := encryption.apply(result, o.err()); err != nil {
+		return o.failed(err)
+	}
+	if err := result.SaveToFile(o.outfile); err != nil {
+		return o.failed(err)
+	}
+	return ExitOK
+}
+
+// loadPDF opens a file with the owner password where there is one, and notes it
+// among the documents the command has to close.
+func (o *OverlayPDF) loadPDF(file string, documents *[]overlayInput) (*pdmodel.PDDocument, error) {
+	document, err := pdfbox.LoadPDFWithPassword(file, o.ownerPassword.orElse(o.password))
+	if err != nil {
+		return nil, err
+	}
+	*documents = append(*documents, overlayInput{document: document, file: file})
+	return document, nil
+}
+
+// failed is the catch(IOException) of Java's try.
+func (o *OverlayPDF) failed(err error) int {
+	o.reportOverlayError(err)
+	return 4
 }
 
 // reportOverlayError is Java's two identical catch blocks.

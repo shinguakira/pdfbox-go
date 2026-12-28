@@ -17,6 +17,7 @@ import (
 	"github.com/shinguakira/pdfbox-go/go/fontbox/ttf"
 	"github.com/shinguakira/pdfbox-go/go/fontbox/type1"
 	"github.com/shinguakira/pdfbox-go/go/fontbox/util/autodetect"
+	"github.com/shinguakira/pdfbox-go/go/pdfbox/util"
 	"github.com/shinguakira/pdfbox-go/go/pdfio"
 )
 
@@ -279,9 +280,8 @@ func (p *fileSystemFontProvider) createFSIgnored(file string, format FontFormat,
 			hash = computed
 		}
 	}
-	// JAVA-BUGS 21: Java passes null for the parent here, where the other two
-	// call sites pass `this`, so Font() on an ignored entry dereferences it —
-	// `parent.cache` is the first thing that method reads.
+	// The parent is the provider, as Java passes `this` since PDFBOX-6321. It
+	// passed null, so Font() on an ignored entry dereferenced it.
 	return newFSFontInfo(file, format, postScriptName, nil, 0, 0, 0, 0, 0, nil, p, hash,
 		lastModified(file))
 }
@@ -439,18 +439,12 @@ func writeFontInfo(writer *bufio.Writer, fontInfo *fsFontInfo) error {
 	}
 	writer.WriteString("|")
 	if fontInfo.panose != nil {
-		bytes := fontInfo.panose.Bytes()
-		for i := 0; i < 10; i++ {
-			// JAVA-BUGS 19: Java widens the signed byte before
-			// Integer.toHexString, so a Panose value of 0x80 or more writes
-			// eight hex digits where the reader takes two. The reader's own
-			// `& 0xff` says what the writer meant, and this is that.
-			str := toHexString(int(bytes[i]))
-			if len(str) == 1 {
-				writer.WriteString("0")
-			}
-			writer.WriteString(str)
-		}
+		// Hex.getString(Arrays.copyOf(bytes, 10)), which is what Java writes since
+		// PDFBOX-6321. It wrote each byte through Integer.toHexString before,
+		// which sign-extends.
+		bytes := make([]byte, 10)
+		copy(bytes, fontInfo.panose.Bytes())
+		writer.WriteString(util.HexStringOfBytes(bytes))
 	}
 	writer.WriteString("|")
 	absolute, err := filepath.Abs(fontInfo.file)
@@ -548,12 +542,7 @@ func (p *fileSystemFontProvider) loadDiskCache(files []string) []*fsFontInfo {
 				macStyle = int(parseLong(parts[7], 16))
 			}
 			if parts[8] != "" {
-				panose = make([]byte, 10)
-				for i := 0; i < 10; i++ {
-					str := parts[8][i*2 : i*2+2]
-					b := parseInt(str, 16)
-					panose[i] = byte(b & 0xff)
-				}
+				panose = util.DecodeHex(parts[8])
 			}
 			fontFile := parts[9]
 			if len(parts) >= 12 && parts[10] != "" && parts[11] != "" {
@@ -919,16 +908,16 @@ func computeHash(is io.Reader) (string, error) {
 
 // cidSupplementVersion joins the two bytes of a CID system info supplement.
 //
-// Java writes `bytes[140] << 8 & (bytes[141] & 0xFF)`: an AND between a value
-// whose low eight bits are zero and one whose high bits are zero, which is zero
-// for every input. The two bytes are the halves of one number.
+// Java writes `(bytes[140] & 0xFF) << 8 | (bytes[141] & 0xFF)` since
+// PDFBOX-6323. It wrote `bytes[140] << 8 & (bytes[141] & 0xFF)` before: an AND
+// between a value whose low eight bits are zero and one whose high bits are
+// zero, which is zero for every input. The two bytes are the halves of one
+// number.
 //
 // Both bytes are read unsigned. The field is `supplementVersion` at offset 140
 // of the AAT "gcid" table, which is a uint16 -- the offsets the caller uses say
 // so: version, format and size take 8 bytes, then registry 2, registryName 64,
-// order 2, orderName 64, which lands the next field at 140. Java's `bytes[140]
-// << 8` sign-extends, so even the minimal repair of the `&` would answer -255
-// for the bytes FF 01 rather than 65281. See migration/JAVA-BUGS.md 20.
+// order 2, orderName 64, which lands the next field at 140.
 func cidSupplementVersion(high, low byte) int {
 	return int(high)<<8 | int(low)
 }

@@ -282,7 +282,13 @@ func NewPDUserAttributeObjectOf(dictionary *cos.Dictionary) *PDUserAttributeObje
 // Java read /P without checking for it, so a user attribute object with no /P
 // threw a NullPointerException here instead of answering an empty list. See
 // migration/JAVA-BUGS.md 38, which upstream has since fixed the same way:
-// PDFBOX-5660, Apache 2ff5c9ab3.
+// PDFBOX-5660, Apache d404dd774.
+//
+// Java casts every element of /P with `(COSDictionary) p.getObject(i)` and does
+// not check it. A dictionary and a stream pass, since COSStream is a
+// COSDictionary, and so does the null object, which getObject answers as null:
+// that element is a property over no dictionary. An element of any other type
+// throws ClassCastException, and the port panics for the same.
 func (o *PDUserAttributeObject) OwnerUserProperties() []*PDUserProperty {
 	p := o.Dictionary().GetCOSArray(cos.P)
 	if p == nil {
@@ -290,7 +296,15 @@ func (o *PDUserAttributeObject) OwnerUserProperties() []*PDUserProperty {
 	}
 	properties := make([]*PDUserProperty, 0, p.Size())
 	for i := 0; i < p.Size(); i++ {
-		dictionary, _ := asDictionary(p.GetObject(i))
+		element := p.GetObject(i)
+		var dictionary *cos.Dictionary
+		if element != nil {
+			var isDictionary bool
+			dictionary, isDictionary = asDictionary(element)
+			if !isDictionary {
+				panic(fmt.Sprintf("logicalstructure: %T cannot be cast to COSDictionary", element))
+			}
+		}
 		properties = append(properties, NewPDUserPropertyOf(dictionary, o))
 	}
 	return properties
@@ -326,7 +340,7 @@ func (o *PDUserAttributeObject) AddUserProperty(userProperty *PDUserProperty) {
 // Like OwnerUserProperties, Java read /P without checking for it. An object
 // with no /P holds no properties, so there is nothing to remove, and upstream
 // landed on that same answer rather than writing the array: PDFBOX-5660,
-// Apache d404dd774.
+// Apache 2ff5c9ab3.
 func (o *PDUserAttributeObject) RemoveUserProperty(userProperty *PDUserProperty) {
 	if userProperty == nil {
 		return

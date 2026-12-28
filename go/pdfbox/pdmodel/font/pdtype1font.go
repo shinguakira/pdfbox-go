@@ -1,7 +1,6 @@
 package font
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -40,7 +39,6 @@ type PDType1Font struct {
 	isEmbedded          bool
 	isDamaged           bool
 	fontMatrixTransform *geom.AffineTransform
-	codeToBytesMap      map[int][]byte
 	fontMatrix          *util.Matrix
 	fontBBox            *fontutil.BoundingBox
 }
@@ -57,8 +55,7 @@ func NewPDType1FontStandard14(baseFont FontName) (*PDType1Font, error) {
 		return nil, err
 	}
 	f := &PDType1Font{
-		pdSimpleFont:   pdSimpleFont{pdFont: base},
-		codeToBytesMap: map[int][]byte{},
+		pdSimpleFont: pdSimpleFont{pdFont: base},
 	}
 	f.pdFont.self = f
 	f.selfSimple = f
@@ -101,8 +98,7 @@ func NewPDType1FontStandard14(baseFont FontName) (*PDType1Font, error) {
 // describes.
 func NewPDType1FontFromDictionary(fontDictionary *cos.Dictionary, resourceCache ResourceCache) (*PDType1Font, error) {
 	f := &PDType1Font{
-		pdSimpleFont:   pdSimpleFont{pdFont: newPDFontFromDictionary(fontDictionary)},
-		codeToBytesMap: map[int][]byte{},
+		pdSimpleFont: pdSimpleFont{pdFont: newPDFontFromDictionary(fontDictionary)},
 	}
 	f.pdFont.self = f
 	f.selfSimple = f
@@ -192,7 +188,7 @@ func (f *PDType1Font) Height(code int) (float32, error) {
 
 // encodeCodePoint returns the bytes that draw the given code point.
 func (f *PDType1Font) encodeCodePoint(unicode int) ([]byte, error) {
-	if b, ok := f.codeToBytesMap[unicode]; ok {
+	if b, ok := f.codepointToEncodingMap.get(unicode); ok {
 		return b, nil
 	}
 
@@ -240,7 +236,7 @@ func (f *PDType1Font) encodeCodePoint(unicode int) ([]byte, error) {
 		}
 	}
 
-	code, ok := f.encoding.NameToCodeMap()[name]
+	code, ok := f.encoding.Code(name)
 	if !ok || code < 0 {
 		genericName, err := f.genericFont.Name()
 		if err != nil {
@@ -251,7 +247,7 @@ func (f *PDType1Font) encodeCodePoint(unicode int) ([]byte, error) {
 			unicode, name, f.Name(), genericName, f.encoding.EncodingName())
 	}
 	b := []byte{byte(code)}
-	f.codeToBytesMap[unicode] = b
+	f.codepointToEncodingMap.put(unicode, b)
 	return b, nil
 }
 
@@ -283,16 +279,6 @@ func (f *PDType1Font) AverageFontWidth() float32 {
 		return afmStandard14.AverageCharacterWidth()
 	}
 	return f.pdFont.AverageFontWidth()
-}
-
-// ReadCode reads one character code from the stream.
-func (f *PDType1Font) ReadCode(in *bytes.Reader) (int, error) {
-	b, err := in.ReadByte()
-	if err != nil {
-		// Java's InputStream.read returns -1 at the end rather than throwing.
-		return -1, nil
-	}
-	return int(b), nil
 }
 
 // readEncodingFromFont returns the encoding built into the font program.
@@ -397,7 +383,7 @@ func (f *PDType1Font) getNameInFont(name string) (string, error) {
 			return "", err
 		}
 		if genericName == "SymbolMT" {
-			if code, ok := encoding.SymbolEncodingInstance.NameToCodeMap()[name]; ok {
+			if code, ok := encoding.SymbolEncodingInstance.Code(name); ok {
 				uniName = getUniNameOfCodePoint(code + 0xF000)
 				hasGlyph, err := f.genericFont.HasGlyph(uniName)
 				if err != nil {

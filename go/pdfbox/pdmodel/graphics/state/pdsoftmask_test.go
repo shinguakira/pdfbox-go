@@ -7,6 +7,7 @@ import (
 
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/cos"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/common"
+	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/common/function"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/util"
 )
 
@@ -90,8 +91,8 @@ func TestSoftMaskTransferFunction(t *testing.T) {
 	if transfer == nil {
 		t.Fatal("TransferFunction() = nil, want the type 2 function")
 	}
-	if got := transfer.FunctionType(); got != 2 {
-		t.Errorf("FunctionType() = %d, want 2", got)
+	if _, isType2 := transfer.(*function.PDFunctionType2); !isType2 {
+		t.Errorf("TransferFunction() = %T, want a *function.PDFunctionType2", transfer)
 	}
 }
 

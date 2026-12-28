@@ -115,6 +115,10 @@ func TestDecompressObjectstreamsHasNoVersionOption(t *testing.T) {
 	if !strings.Contains(out, "Decompresses object streams") {
 		t.Errorf("-h printed %q, want the header", out)
 	}
+	// and the words its own declaration gives it, not the mixin's
+	if !strings.Contains(out, "display this help message") {
+		t.Errorf("-h printed %q, want the description of the option", out)
+	}
 }
 
 // TestVersionCommandHasNeitherHelpNorVersionOption is the same check for

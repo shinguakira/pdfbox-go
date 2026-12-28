@@ -58,9 +58,8 @@ const (
 // The bytes it reads are held as int8, not byte, because every comparison the
 // Java makes is on a signed byte and the wrapping is observable: `z = (byte)
 // (ascii[k] - OFFSET)` wraps for a byte of 0x80 or more, and the check on the
-// next line is `z < 0 || z > 93`. The one narrowing that is not kept is the
-// one before the end-of-stream test, which is JAVA-BUGS 27; see
-// readSignificant.
+// next line is `z < 0 || z > 93`. Java narrows only after it has tested the
+// read for the end of the stream, since PDFBOX-6317; see readSignificant.
 type ascii85Reader struct {
 	in    *bufio.Reader
 	index int
@@ -81,21 +80,24 @@ var errInvalidASCII85 = errors.New("Invalid data in Ascii85 stream")
 
 // readSignificant reads the next byte that is not white space.
 //
-// It reports ok false at the end of the stream. Java writes `int zz = (byte)
-// in.read(); if (zz == -1)`, which narrows before it tests, so a data byte
-// 0xFF ends the stream there as well; here the end of the stream is the read
-// error, and 0xFF is handed on as the data it is, to be rejected by the
-// alphabet check the way every other byte outside the alphabet is. See
-// migration/JAVA-BUGS.md 27.
-func (a *ascii85Reader) readSignificant() (z int8, ok bool) {
+// It returns io.EOF at the end of the stream, which is Java's -1. Java writes
+// `int zz = in.read(); if (zz == -1)` since PDFBOX-6317 and narrows to a byte
+// afterwards. It wrote `int zz = (byte) in.read()` before, which narrowed
+// before it tested, so a data byte 0xFF ended the stream there as well. Here
+// 0xFF is handed on as the data it is, to be rejected by the alphabet check the
+// way every other byte outside the alphabet is.
+//
+// Any other error is Java's IOException out of `in.read()`, which nothing in
+// `read()` catches: it is returned as it is and is not the end of the stream.
+func (a *ascii85Reader) readSignificant() (z int8, err error) {
 	for {
 		c, err := a.in.ReadByte()
 		if err != nil {
-			return 0, false
+			return 0, err
 		}
 		z = int8(c)
 		if !isASCII85Whitespace(z) {
-			return z, true
+			return z, nil
 		}
 	}
 }
@@ -125,14 +127,18 @@ func (a *ascii85Reader) readByte() (byte, error) {
 		}
 		a.index = 0
 
-		z, ok := a.readSignificant()
-		if !ok {
-			// Java leaves n at the previous group's count on this path, and it
-			// has just reset index to 0, so the next read finds index < n and
-			// hands that group out a second time. See migration/JAVA-BUGS.md 32.
+		z, err := a.readSignificant()
+		if err == io.EOF {
+			// Java sets n to 0 on this path since PDFBOX-6317. It left n at the
+			// previous group's count before, and it had just reset index to 0, so
+			// the next read found index < n and handed that group out a second
+			// time.
 			a.eof = true
 			a.n = 0
 			return 0, io.EOF
+		}
+		if err != nil {
+			return 0, err
 		}
 
 		switch {
@@ -149,8 +155,8 @@ func (a *ascii85Reader) readByte() (byte, error) {
 			a.ascii[0] = z // may be EOF here....
 			k := 1
 			for ; k < 5; k++ {
-				z, ok = a.readSignificant()
-				if !ok {
+				z, err = a.readSignificant()
+				if err == io.EOF {
 					// PDFBOX-6317: a missing end-of-data marker ends the last
 					// group like ~>, so a group cut short decodes under the
 					// padding rule below instead of being dropped. The repeat
@@ -159,6 +165,8 @@ func (a *ascii85Reader) readByte() (byte, error) {
 					// previous group's count, and now it does not return at
 					// all.
 					z = ascii85Terminator
+				} else if err != nil {
+					return 0, err
 				}
 				a.ascii[k] = z
 				if z == ascii85Terminator {

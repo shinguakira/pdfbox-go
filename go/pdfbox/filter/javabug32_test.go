@@ -62,3 +62,33 @@ func TestASCII85WholeStreamIsUnchanged(t *testing.T) {
 		t.Errorf("the round trip gave %q, want %q", decoded.Bytes(), original)
 	}
 }
+
+// TestASCII85WithoutAnEndMarker is ASCII85InputStreamTest.testPDFBOX6317: a
+// stream that has no end of data marker ends its last group the way ~> does,
+// whether that group is whole, cut short, or the single character z.
+func TestASCII85WithoutAnEndMarker(t *testing.T) {
+	const endMarker = "~>"
+	const s1 = `87cURD]i,"Ebo80`
+	const s2 = "87cURD]i"
+	const s3 = "z"
+	for _, c := range []struct {
+		encoded string
+		want    string
+	}{
+		{s1 + endMarker, "Hello World!"},
+		{s1, "Hello World!"},
+		{s2 + endMarker, "Hello "},
+		{s2, "Hello "},
+		{s3, "\000\000\000\000"},
+	} {
+		var decoded bytes.Buffer
+		if _, err := (ASCII85{}).Decode(&decoded, bytes.NewReader([]byte(c.encoded)),
+			cos.NewDictionary(), 0); err != nil {
+			t.Errorf("decoding %q: %v", c.encoded, err)
+			continue
+		}
+		if decoded.String() != c.want {
+			t.Errorf("decoding %q gave %q, want %q", c.encoded, decoded.String(), c.want)
+		}
+	}
+}

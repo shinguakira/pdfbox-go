@@ -6,6 +6,7 @@ package encryption_test
 import (
 	"testing"
 
+	"github.com/shinguakira/pdfbox-go/go/pdfbox/cos"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/encryption"
 )
 
@@ -20,5 +21,26 @@ func TestRecipientsLengthOfADictionaryWithNone(t *testing.T) {
 	enc := encryption.NewPDEncryption()
 	if got := enc.RecipientsLength(); got != 0 {
 		t.Errorf("RecipientsLength() is %d for a dictionary with no /Recipients, want 0", got)
+	}
+}
+
+// TestRecipientsLengthOfAnIndirectArray is the other half of the fix.
+//
+// Java reads /Recipients with `getCOSArray`, which goes through
+// `getDictionaryObject` and so resolves an indirect reference; the count is the
+// size of the array the reference points at.
+//
+// The expected value is the array's size, which is what `size()` answers.
+func TestRecipientsLengthOfAnIndirectArray(t *testing.T) {
+	recipients := cos.NewArray()
+	recipients.Add(cos.NewStringObjBytes([]byte("one")))
+	recipients.Add(cos.NewStringObjBytes([]byte("two")))
+
+	dictionary := cos.NewDictionary()
+	dictionary.SetItem(cos.Recipients, cos.NewObject(recipients))
+
+	enc := encryption.NewPDEncryptionOf(dictionary)
+	if got := enc.RecipientsLength(); got != 2 {
+		t.Errorf("RecipientsLength() is %d for an indirect /Recipients of two, want 2", got)
 	}
 }

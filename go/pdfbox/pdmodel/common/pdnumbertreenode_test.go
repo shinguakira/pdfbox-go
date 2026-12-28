@@ -191,3 +191,66 @@ func assertNilLimit(t *testing.T, got *int, which string) {
 		t.Errorf("%s limit = %d, want nil", which, *got)
 	}
 }
+
+// TestNumberTreeCycle is TestPDNumberTreeNode.testCycle: "Test that kid cycles
+// don't bring a stack overflow."
+func TestNumberTreeCycle(t *testing.T) {
+	treeNode := NewPDNumberTreeNode(newPDTestOfCOS)
+	list := []*PDNumberTreeNode{treeNode} // 😮
+	treeNode.SetKids(list)
+	// assertDoesNotThrow
+	if _, err := treeNode.TreeAsMap(); err != nil {
+		t.Fatalf("getTreeAsMap: %v", err)
+	}
+}
+
+// TestNumberTreeTreeAsMapSkipsACycleAndKeepsTheNumbers is not in the Java test
+// class: the node below holds one number and is its own kid, so the map holds
+// that number once.
+func TestNumberTreeTreeAsMapSkipsACycleAndKeepsTheNumbers(t *testing.T) {
+	treeNode := NewPDNumberTreeNode(newPDTestOfCOS)
+	treeNode.SetNumbers(map[int]COSObjectable{3: newPDTest(10)})
+	treeNode.SetKids([]*PDNumberTreeNode{treeNode})
+
+	got, err := treeNode.TreeAsMap()
+	if err != nil {
+		t.Fatalf("getTreeAsMap: %v", err)
+	}
+	if len(got) != 1 || !newPDTest(10).equals(got[3]) {
+		t.Errorf("getTreeAsMap = %v, want only 3 = PDTest{10}", got)
+	}
+}
+
+// TestNumberTreeTreeAsMap is not in the Java test class either. It runs
+// getTreeAsMap on the fixture of TestPDNumberTreeNode, whose root holds no
+// numbers itself, so every entry came from a level below. The expected values
+// are the ones setUp puts into node5 and node24.
+func TestNumberTreeTreeAsMap(t *testing.T) {
+	f := setUpNumberTree(t)
+
+	got, err := f.node1.TreeAsMap()
+	if err != nil {
+		t.Fatalf("getTreeAsMap: %v", err)
+	}
+	want := map[int]int{
+		1: 89, 2: 13, 3: 95, 4: 51, 5: 18, 6: 33, 7: 85,
+		8: 54, 9: 70, 10: 39, 11: 30, 12: 40,
+	}
+	if len(got) != len(want) {
+		t.Errorf("getTreeAsMap holds %d numbers, want %d", len(got), len(want))
+	}
+	for key, value := range want {
+		if !newPDTest(value).equals(got[key]) {
+			t.Errorf("getTreeAsMap[%d] = %v, want PDTest{%d}", key, got[key], value)
+		}
+	}
+
+	// getNumbers answers THIS level only
+	own, err := f.node1.Numbers()
+	if err != nil {
+		t.Fatalf("getNumbers: %v", err)
+	}
+	if len(own) != 0 {
+		t.Errorf("the root's own numbers = %v, want none", own)
+	}
+}

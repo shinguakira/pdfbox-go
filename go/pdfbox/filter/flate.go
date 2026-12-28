@@ -46,12 +46,20 @@ func (Flate) Decode(w io.Writer, r io.Reader, parameters *cos.Dictionary, index 
 		return result, err
 	}
 
+	// FlateFilter.decode opens the stream that inflates first, and then wraps
+	// the destination in the one that undoes the prediction, which refuses the
+	// parameters it cannot decode before it is given a byte.
+	predictor, err := wrapPredictor(params)
+	if err != nil {
+		return result, err
+	}
+
 	// plainReader hides a ReadByte the source may have, so compress/flate reads
 	// it through its own buffer, as it always has, rather than one call a byte.
 	inflater := acquireInflater(plainReader{r})
 	defer releaseInflater(inflater)
 
-	if err := decodePredictor(w, &endAtDamage{inflated: inflater}, params); err != nil {
+	if err := predictor.decode(w, &endAtDamage{inflated: inflater}); err != nil {
 		return result, err
 	}
 	return result, nil
@@ -194,8 +202,8 @@ func readOnly(d *cos.Dictionary) cos.ReadOnlyDictionary {
 // PDPage.getContentsForStreamParsing reads a single flate content stream
 // through. It skips the two zlib header bytes and inflates raw, for the reason
 // Decode above gives, and applies no predictor -- which is what Java does, and
-// what makes the fast path wrong for a stream that declares one. See
-// migration/JAVA-BUGS.md entry 63.
+// why PDPage.getContentsForStreamParsing leaves the fast path to a stream that
+// declares one since PDFBOX-6321.
 func NewFlateDecoderReader(r io.Reader) (io.ReadCloser, error) {
 	// skip zlib header
 	var header [2]byte

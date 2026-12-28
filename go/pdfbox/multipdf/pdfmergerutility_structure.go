@@ -14,8 +14,9 @@ import (
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/common"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/documentinterchange/logicalstructure"
+	graphicsform "github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/graphics/form"
+	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/graphics/image"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/interactive/action"
-	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/interactive/annotation"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/interactive/documentnavigation/destination"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/interactive/form"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/interactive/viewerpreferences"
@@ -57,7 +58,7 @@ func (m *PDFMergerUtility) mergePagesAndStructureTree(cloner *PDFCloneUtility,
 		destParentTreeNextKey = destStructTree.ParentTreeNextKey()
 		if destParentTree != nil {
 			var err error
-			destNumberTreeAsMap, err = GetNumberTreeAsMap(destParentTree)
+			destNumberTreeAsMap, err = destParentTree.TreeAsMap()
 			if err != nil {
 				return err
 			}
@@ -68,9 +69,9 @@ func (m *PDFMergerUtility) mergePagesAndStructureTree(cloner *PDFCloneUtility,
 					destParentTreeNextKey = maxKey(destNumberTreeAsMap) + 1
 				}
 			}
-			if destParentTreeNextKey >= 0 && srcStructTree != nil {
+			if srcStructTree != nil {
 				if srcParentTree := srcStructTree.ParentTree(); srcParentTree != nil {
-					srcNumberTreeAsMap, err = GetNumberTreeAsMap(srcParentTree)
+					srcNumberTreeAsMap, err = srcParentTree.TreeAsMap()
 					if err != nil {
 						return err
 					}
@@ -82,10 +83,11 @@ func (m *PDFMergerUtility) mergePagesAndStructureTree(cloner *PDFCloneUtility,
 		}
 	}
 
-	objMapping := map[*cos.Dictionary]*cos.Dictionary{}
+	objMapping := objectMapping{}
+	visitedXObjects := map[*cos.Dictionary]bool{}
 	destinationPageTree := destinationDoc.Pages() // cache PageTree
 	for page := range srcCatalog.Pages().All {
-		if err := m.appendPage(cloner, destinationPageTree, page, objMapping,
+		if err := m.appendPage(cloner, destinationPageTree, page, objMapping, visitedXObjects,
 			mergeStructTree, destParentTreeNextKey); err != nil {
 			return err
 		}
@@ -93,10 +95,27 @@ func (m *PDFMergerUtility) mergePagesAndStructureTree(cloner *PDFCloneUtility,
 	if err := mergeOpenAction(srcCatalog, destCatalog, cloner); err != nil {
 		return err
 	}
-	if !mergeStructTree {
-		return nil
+	if mergeStructTree {
+		if err := mergeStructureTree(cloner, destCatalog, srcCatalog, srcStructTree,
+			destStructTree, srcNumberTreeAsMap, destNumberTreeAsMap, objMapping,
+			destParentTreeNextKey); err != nil {
+			return err
+		}
 	}
+	// The language and the viewer preferences are not part of the structure
+	// tree, so a source without one has them merged too (PDFBOX-6299, 44fae93df).
+	mergeLanguage(destCatalog, srcCatalog)
+	return mergeViewerPreferences(destCatalog, srcCatalog, cloner)
+}
 
+// mergeStructureTree moves the source's parent tree entries and structure
+// elements across, once the pages have been moved and their old and new
+// references recorded in objMapping. It is the body of Java's
+// `if (mergeStructTree)` at the end of appendDocument.
+func mergeStructureTree(cloner *PDFCloneUtility, destCatalog, srcCatalog *pdmodel.PDDocumentCatalog,
+	srcStructTree, destStructTree *logicalstructure.PDStructureTreeRoot,
+	srcNumberTreeAsMap, destNumberTreeAsMap map[int]common.COSObjectable,
+	objMapping objectMapping, destParentTreeNextKey int) error {
 	if err := updatePageReferencesOfMap(cloner, srcNumberTreeAsMap, objMapping); err != nil {
 		return err
 	}
@@ -141,14 +160,13 @@ func (m *PDFMergerUtility) mergePagesAndStructureTree(cloner *PDFCloneUtility,
 		return err
 	}
 	mergeMarkInfo(destCatalog, srcCatalog)
-	mergeLanguage(destCatalog, srcCatalog)
-	return mergeViewerPreferences(destCatalog, srcCatalog, cloner)
+	return nil
 }
 
 // appendPage is the body of appendDocument's page loop.
 func (m *PDFMergerUtility) appendPage(cloner *PDFCloneUtility,
 	destinationPageTree *pdmodel.PDPageTree, page *pdmodel.PDPage,
-	objMapping map[*cos.Dictionary]*cos.Dictionary,
+	objMapping objectMapping, visitedXObjects map[*cos.Dictionary]bool,
 	mergeStructTree bool, destParentTreeNextKey int) error {
 	clonedPage, err := cloner.CloneDictionaryForNewDocument(page.Dictionary())
 	if err != nil {
@@ -172,17 +190,10 @@ func (m *PDFMergerUtility) appendPage(cloner *PDFCloneUtility,
 		// add the value of the destination ParentTreeNextKey to every source
 		// element StructParent(s) value so that these don't overlap with the
 		// existing values
-		if err := updateStructParentEntries(newPage, destParentTreeNextKey); err != nil {
+		if err := updateStructParentEntries(page, newPage, destParentTreeNextKey,
+			objMapping, visitedXObjects); err != nil {
 			return err
 		}
-		objMapping[page.Dictionary()] = newPage.Dictionary()
-		oldAnnots := page.Annotations().ToSlice()
-		newAnnots := newPage.Annotations().ToSlice()
-		for i := 0; i < len(oldAnnots) && i < len(newAnnots); i++ {
-			objMapping[oldAnnots[i].COSObject().(*cos.Dictionary)] =
-				newAnnots[i].COSObject().(*cos.Dictionary)
-		}
-		// TODO update mapping for XObjects
 	}
 	destinationPageTree.Add(newPage)
 	return nil
@@ -299,22 +310,29 @@ func mergeLanguage(destCatalog, srcCatalog *pdmodel.PDDocumentCatalog) {
 	}
 }
 
-// mergeMarkInfo marks the destination and ORs the two flags.
+// mergeMarkInfo ORs the three flags of the two /MarkInfo into the
+// destination's, and leaves it alone where neither document has one.
 //
-// Java's second line reads usesUserProperties and writes setSuspect, so
-// /UserProperties is never written and /Suspect is decided by the wrong
-// question -- the second call overwriting the first. See
-// migration/JAVA-BUGS.md 83.
+// Java writes /Suspect from isSuspect and /UserProperties from
+// usesUserProperties since PDFBOX-6276 (aa9b1c1e6). Its second line read
+// usesUserProperties and wrote setSuspect before, so /UserProperties was never
+// written and /Suspect was decided by the wrong question -- the second call
+// overwriting the first. be725b8c0, of the same ticket, made /Marked the OR of
+// the two as well, where it had been set to true, and made the method return at
+// once where neither document has a /MarkInfo, where it created one.
 func mergeMarkInfo(destCatalog, srcCatalog *pdmodel.PDDocumentCatalog) {
 	destMark := destCatalog.MarkInfo()
 	srcMark := srcCatalog.MarkInfo()
+	if srcMark == nil && destMark == nil {
+		return
+	}
 	if destMark == nil {
 		destMark = logicalstructure.NewPDMarkInfo()
 	}
 	if srcMark == nil {
 		srcMark = logicalstructure.NewPDMarkInfo()
 	}
-	destMark.SetMarked(true)
+	destMark.SetMarked(srcMark.IsMarked() || destMark.IsMarked())
 	destMark.SetSuspect(srcMark.IsSuspect() || destMark.IsSuspect())
 	destMark.SetUserProperties(srcMark.UsesUserProperties() || destMark.UsesUserProperties())
 	destCatalog.SetMarkInfo(destMark)
@@ -431,11 +449,11 @@ func mergeIDTree(cloner *PDFCloneUtility,
 	if destIDTree == nil {
 		destIDTree = pdmodel.NewPDStructureElementNameTreeNode()
 	}
-	srcNames, err := GetIDTreeAsMap(srcIDTree)
+	srcNames, err := srcIDTree.TreeAsMap()
 	if err != nil {
 		return err
 	}
-	destNames, err := GetIDTreeAsMap(destIDTree)
+	destNames, err := destIDTree.TreeAsMap()
 	if err != nil {
 		return err
 	}
@@ -462,72 +480,6 @@ func mergeIDTree(cloner *PDFCloneUtility,
 	// a convenience method that stores the map into a B+Tree, see
 	// https://en.wikipedia.org/wiki/B+_tree
 	return nil
-}
-
-// GetIDTreeAsMap flattens a name tree of structure elements.
-//
-// "PDNameTreeNode.getNames() only brings one level, this is why we need this."
-// Java's method is package-private and static, and its own test calls it; the
-// port exports it for the same reason.
-func GetIDTreeAsMap(idTree common.NameTreeNode[*logicalstructure.PDStructureElement]) (
-	map[string]*logicalstructure.PDStructureElement, error) {
-	names := map[string]*logicalstructure.PDStructureElement{}
-	if idTree == nil {
-		return names, nil
-	}
-	own, err := idTree.Names()
-	if err != nil {
-		return nil, err
-	}
-	// must copy because the map is read only
-	for key, value := range own {
-		names[key] = value
-	}
-	kids := idTree.Kids()
-	if kids != nil {
-		for kid := range kids.All {
-			kidNames, err := GetIDTreeAsMap(kid)
-			if err != nil {
-				return nil, err
-			}
-			for key, value := range kidNames {
-				names[key] = value
-			}
-		}
-	}
-	return names, nil
-}
-
-// GetNumberTreeAsMap flattens a number tree.
-//
-// "PDNumberTreeNode.getNumbers() only brings one level, this is why we need
-// this."
-func GetNumberTreeAsMap(tree *common.PDNumberTreeNode) (map[int]common.COSObjectable, error) {
-	numbers := map[int]common.COSObjectable{}
-	if tree == nil {
-		return numbers, nil
-	}
-	own, err := tree.Numbers()
-	if err != nil {
-		return nil, err
-	}
-	// must copy because the map is read only
-	for key, value := range own {
-		numbers[key] = value
-	}
-	kids := tree.Kids()
-	if kids != nil {
-		for i := 0; i < kids.Size(); i++ {
-			kidNumbers, err := GetNumberTreeAsMap(kids.Get(i))
-			if err != nil {
-				return nil, err
-			}
-			for key, value := range kidNumbers {
-				numbers[key] = value
-			}
-		}
-	}
-	return numbers, nil
 }
 
 // mergeRoleMap merges the two /RoleMap dictionaries, keeping the destination's
@@ -678,11 +630,33 @@ func (m *PDFMergerUtility) acroFormLegacyMode(cloner *PDFCloneUtility,
 	return nil
 }
 
+// objectMapping records what the pages, annotations and XObjects of the source
+// became in the merged document.
+//
+// Java's is a Map<COSDictionary, COSDictionary>, and a COSStream is a
+// COSDictionary there, so an XObject is a key and a value in it. A *cos.Stream
+// is not a *cos.Dictionary here, so a stream is keyed by the dictionary it
+// embeds, and the value is the object itself, a stream where it was one.
+type objectMapping map[*cos.Dictionary]cos.Base
+
+// dictionaryOf answers the dictionary of a dictionary or of a stream, which is
+// what Java's getCOSDictionary and `instanceof COSDictionary` take a COSStream
+// for; it is nil for anything else.
+func dictionaryOf(base cos.Base) *cos.Dictionary {
+	switch typed := base.(type) {
+	case *cos.Dictionary:
+		return typed
+	case *cos.Stream:
+		return &typed.Dictionary
+	}
+	return nil
+}
+
 // updatePageReferencesOfMap updates the Pg and Obj references of every value of
 // a flattened number tree.
 func updatePageReferencesOfMap(cloner *PDFCloneUtility,
 	numberTreeAsMap map[int]common.COSObjectable,
-	objMapping map[*cos.Dictionary]*cos.Dictionary) error {
+	objMapping objectMapping) error {
 	for _, obj := range numberTreeAsMap {
 		if obj == nil {
 			continue
@@ -704,13 +678,16 @@ func updatePageReferencesOfMap(cloner *PDFCloneUtility,
 // updatePageReferences updates the Pg and Obj references to the new (merged)
 // page.
 func updatePageReferences(cloner *PDFCloneUtility, parentTreeEntry *cos.Dictionary,
-	objMapping map[*cos.Dictionary]*cos.Dictionary) error {
+	objMapping objectMapping) error {
 	pageDict := parentTreeEntry.GetCOSDictionary(cos.Pg)
 	if mapped, found := objMapping[pageDict]; found {
 		parentTreeEntry.SetItem(cos.Pg, mapped)
 	}
-	objDict := parentTreeEntry.GetCOSDictionary(cos.Obj)
-	if objDict != nil {
+	// An /Obj that is a stream, which is how an image XObject is referenced, is
+	// one for Java's getCOSDictionary, so it is read as the dictionary it
+	// embeds; PDFBOX-6301 puts the XObjects of the pages in the mapping.
+	objItem := parentTreeEntry.GetDictionaryObject(cos.Obj)
+	if objDict := dictionaryOf(objItem); objDict != nil {
 		if mapped, found := objMapping[objDict]; found {
 			parentTreeEntry.SetItem(cos.Obj, mapped)
 		} else {
@@ -720,7 +697,7 @@ func updatePageReferences(cloner *PDFCloneUtility, parentTreeEntry *cos.Dictiona
 				"type", objDict.GetNameAsString(cos.Type, ""),
 				"subtype", objDict.GetNameAsString(cos.Subtype, ""),
 				"T", objDict.GetNameAsString(cos.T, ""))
-			cloned, err := cloner.CloneForNewDocument(objDict)
+			cloned, err := cloner.CloneForNewDocument(objItem)
 			if err != nil {
 				return err
 			}
@@ -737,7 +714,7 @@ func updatePageReferences(cloner *PDFCloneUtility, parentTreeEntry *cos.Dictiona
 }
 
 func updatePageReferencesOfArray(cloner *PDFCloneUtility, parentTreeEntry *cos.Array,
-	objMapping map[*cos.Dictionary]*cos.Dictionary) error {
+	objMapping objectMapping) error {
 	for i := 0; i < parentTreeEntry.Size(); i++ {
 		switch subEntry := parentTreeEntry.GetObject(i).(type) {
 		case *cos.Array:
@@ -753,24 +730,107 @@ func updatePageReferencesOfArray(cloner *PDFCloneUtility, parentTreeEntry *cos.A
 	return nil
 }
 
-// updateStructParentEntries updates the StructParents and StructParent values
-// in a PDPage by the given offset.
-func updateStructParentEntries(page *pdmodel.PDPage, structParentOffset int) error {
-	if structParents := page.StructParents(); structParents >= 0 {
-		page.SetStructParents(structParents + structParentOffset)
+// updateStructParentEntries adds the offset to the StructParents of the new
+// page, to the StructParent of its annotations and to those of the XObjects in
+// its resources, so that they don't overlap with the values of the
+// destination, and records in objMapping what the old page, annotations and
+// XObjects became.
+//
+// Java gets the values from the new page, which is a clone of the old one, and
+// does not write /Annots back since 201a413b9: it used to collect the
+// annotations in a new list and set that, which writes /Annots to a page that
+// has none and drops what in the array is not an annotation. The annotations it
+// changes are the dictionaries that are in the array already.
+func updateStructParentEntries(oldPage, newPage *pdmodel.PDPage, structParentOffset int,
+	objMapping objectMapping, visited map[*cos.Dictionary]bool) error {
+	if structParents := newPage.StructParents(); structParents >= 0 {
+		newPage.SetStructParents(structParents + structParentOffset)
 	}
-	annots := page.Annotations().ToSlice()
-	newannots := make([]annotation.PDAnnotation, 0, len(annots))
-	for _, annot := range annots {
+	for _, annot := range newPage.Annotations().ToSlice() {
 		// The port's PDAnnotation interface does not carry StructParent, which
 		// PDAnnotationBase has; the entry is the same one either way.
 		dictionary := annot.COSObject().(*cos.Dictionary)
 		if structParent := dictionary.GetInt(cos.StructParent); structParent >= 0 {
 			dictionary.SetInt(cos.StructParent, structParent+structParentOffset)
 		}
-		newannots = append(newannots, annot)
 	}
-	page.SetAnnotations(newannots)
+	objMapping[oldPage.Dictionary()] = newPage.Dictionary()
+	oldAnnots := oldPage.Annotations().ToSlice()
+	newAnnots := newPage.Annotations().ToSlice()
+	for i := 0; i < len(oldAnnots) && i < len(newAnnots); i++ {
+		objMapping[oldAnnots[i].COSObject().(*cos.Dictionary)] = newAnnots[i].COSObject()
+	}
+	return updateStructParentEntriesOfResources(oldPage.Resources(), newPage.Resources(),
+		structParentOffset, objMapping, visited)
+}
+
+// updateStructParentEntriesOfResources is the same for the XObjects of a pair
+// of resources, the new being a clone of the old: the image XObjects and form
+// XObjects, and the forms they draw in turn, that have a StructParent(s) get
+// the offset added, once, and are put in the mapping.
+//
+// An XObject is looked at the first time it is met, whichever page or form
+// draws it, because the clone of it that the pages share is one object: this is
+// what the visited set is for (PDFBOX-6301, 77a293006). A form without a
+// StructParents is not put in the mapping, and the forms it draws are looked at
+// nevertheless.
+func updateStructParentEntriesOfResources(oldResources, newResources *pdmodel.PDResources,
+	structParentOffset int, objMapping objectMapping, visited map[*cos.Dictionary]bool) error {
+	if oldResources == nil || newResources == nil {
+		return nil
+	}
+	for _, name := range newResources.XObjectNames() {
+		newXObject, err := newResources.GetXObject(name)
+		if err != nil {
+			return err
+		}
+		oldXObject, err := oldResources.GetXObject(name)
+		if err != nil {
+			return err
+		}
+		if oldXObject == nil {
+			continue
+		}
+		oldKey := dictionaryOf(oldXObject.COSObject())
+		if visited[oldKey] {
+			continue
+		}
+		visited[oldKey] = true
+
+		if newImage, isImage := newXObject.(*image.PDImageXObject); isImage {
+			if structParent := newImage.StructParent(); structParent >= 0 {
+				newImage.SetStructParent(structParent + structParentOffset)
+				objMapping[oldKey] = newXObject.COSObject()
+			}
+		} else if newForm := formOf(newXObject); newForm != nil {
+			if structParent := newForm.StructParents(); structParent >= 0 {
+				newForm.SetStructParents(structParent + structParentOffset)
+				objMapping[oldKey] = newXObject.COSObject()
+			}
+			var oldFormResources, newFormResources *pdmodel.PDResources
+			if oldForm := formOf(oldXObject); oldForm != nil {
+				oldFormResources, _ = oldForm.Resources().(*pdmodel.PDResources)
+			}
+			newFormResources, _ = newForm.Resources().(*pdmodel.PDResources)
+			if err := updateStructParentEntriesOfResources(oldFormResources, newFormResources,
+				structParentOffset, objMapping, visited); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// formOf answers the form of an XObject that is one, which a transparency
+// group is as well: Java's PDTransparencyGroup extends PDFormXObject, and here
+// it embeds one. It is nil for an XObject that is not a form.
+func formOf(xobject common.COSObjectable) *graphicsform.PDFormXObject {
+	switch typed := xobject.(type) {
+	case *graphicsform.PDFormXObject:
+		return typed
+	case *graphicsform.PDTransparencyGroup:
+		return &typed.PDFormXObject
+	}
 	return nil
 }
 

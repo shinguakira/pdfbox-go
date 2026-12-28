@@ -35,13 +35,49 @@ func fillMappings() {
 	}
 }
 
-// decodeUTF16BE decodes big-endian UTF-16, as Java's UTF_16BE charset does.
+// decodeUTF16BE decodes big-endian UTF-16, as new String(bytes, UTF_16BE) does,
+// with U+FFFD where the input is malformed:
+//
+//   - a low surrogate that no high surrogate precedes is one U+FFFD;
+//   - a high surrogate that no low surrogate follows is one U+FFFD, and it takes
+//     the unit after it along, so that unit is lost;
+//   - what is left at the end, a high surrogate with at most one byte after it,
+//     or one byte that is half a unit, is one U+FFFD.
+//
+// utf16.Decode does none of that last two. Java 11 also turns U+FFFE into
+// U+FFFD, which later JDKs don't; this keeps it, as they do.
 func decodeUTF16BE(data []byte) string {
-	units := make([]uint16, 0, len(data)/2)
-	for i := 0; i+1 < len(data); i += 2 {
-		units = append(units, uint16(data[i])<<8|uint16(data[i+1]))
+	runes := make([]rune, 0, len(data)/2+1)
+	i := 0
+	for len(data)-i >= 2 {
+		c := rune(data[i])<<8 | rune(data[i+1])
+		switch {
+		case c >= 0xD800 && c <= 0xDBFF: // high surrogate
+			if len(data)-i < 4 {
+				// nothing, or one byte, after it: it stays in the input, and the
+				// end of the input finds it malformed
+				runes = append(runes, 0xFFFD)
+				return string(runes)
+			}
+			c2 := rune(data[i+2])<<8 | rune(data[i+3])
+			if c2 < 0xDC00 || c2 > 0xDFFF {
+				runes = append(runes, 0xFFFD)
+			} else {
+				runes = append(runes, utf16.DecodeRune(c, c2))
+			}
+			i += 4
+		case c >= 0xDC00 && c <= 0xDFFF: // low surrogate with no high one before it
+			runes = append(runes, 0xFFFD)
+			i += 2
+		default:
+			runes = append(runes, c)
+			i += 2
+		}
 	}
-	return string(utf16.Decode(units))
+	if i < len(data) { // one byte that is half a unit
+		runes = append(runes, 0xFFFD)
+	}
+	return string(runes)
 }
 
 // decodeLatin1 decodes ISO-8859-1, where every byte is the code point of the
@@ -59,18 +95,19 @@ func decodeLatin1(data []byte) string {
 //
 // Java returns null there, and its callers null-check.
 //
-// JAVA-BUGS 23: Java's ternary has two arms for three cases, so a zero-length
-// code falls into the two-byte arm and comes back as U+0000 rather than as
-// nothing. The arm for a code longer than two bytes answers null, and no bytes
-// at all is the same kind of answer.
+// Java's switch answers null for every length but one and two since
+// PDFBOX-6327. It chose with a ternary that had two arms for three cases
+// before, so a zero-length code fell into the two-byte arm and came back as
+// U+0000 rather than as nothing.
 func GetMapping(bytes []byte) (string, bool) {
-	if len(bytes) > 2 || len(bytes) == 0 {
+	switch len(bytes) {
+	case 1:
+		return oneByteMappings[ToInt(bytes)], true
+	case 2:
+		return twoByteMappings[ToInt(bytes)], true
+	default:
 		return "", false
 	}
-	if len(bytes) == 1 {
-		return oneByteMappings[ToInt(bytes)], true
-	}
-	return twoByteMappings[ToInt(bytes)], true
 }
 
 // GetIndexValue returns the cached index for a one or two byte code. The second

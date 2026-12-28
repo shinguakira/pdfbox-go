@@ -9,6 +9,7 @@ import (
 
 	"github.com/shinguakira/pdfbox-go/go/xmpbox"
 	"github.com/shinguakira/pdfbox-go/go/xmpbox/schema"
+	"github.com/shinguakira/pdfbox-go/go/xmpbox/xmptype"
 )
 
 // TestMergeCarriesOnPastASharedValue is the defect.
@@ -65,4 +66,39 @@ func TestMergeDoesNotDuplicateASharedValue(t *testing.T) {
 	if len(values) != 1 {
 		t.Errorf("the bag holds %v, want the shared value once", values)
 	}
+}
+
+// TestMergeKeepsTheValuesOfADerivedTextType is the merge of two arrays whose
+// elements are a type derived from TextType, which is what the parser builds for
+// a field declared as a ProperName, such as dc:creator.
+//
+// Java casts each element to TextType, and a derived type is one, so its values
+// merge like any other text. The expected values are everything both schemas
+// hold, and a value both hold is there once.
+func TestMergeKeepsTheValuesOfADerivedTextType(t *testing.T) {
+	parent := xmpbox.CreateXMPMetadata()
+	const namespace = "http://www.test.org/schem/"
+	const seqName = "seqName"
+
+	properName := func(value string) xmptype.AbstractField {
+		field, err := xmptype.NewProperNameType(parent, "", xmptype.DefaultRDFLocalName,
+			xmptype.ListName, value)
+		noError(t, "NewProperNameType", err)
+		return field
+	}
+
+	first, err := schema.NewXMPSchemaOfNamespace(parent, namespace, "test")
+	noError(t, "NewXMPSchemaOfNamespace", err)
+	first.AddUnqualifiedSequenceField(seqName, properName("x"))
+	first.AddUnqualifiedSequenceField(seqName, properName("shared"))
+
+	second, err := schema.NewXMPSchemaOfNamespace(parent, namespace, "test")
+	noError(t, "NewXMPSchemaOfNamespace", err)
+	second.AddUnqualifiedSequenceField(seqName, properName("shared"))
+	second.AddUnqualifiedSequenceField(seqName, properName("y"))
+
+	noError(t, "Merge", first.Merge(second))
+
+	holdsAll(t, "UnqualifiedSequenceValueList", first.UnqualifiedSequenceValueList(seqName),
+		[]string{"x", "shared", "y"})
 }

@@ -3,11 +3,14 @@ package ttf
 import (
 	"fmt"
 	"io"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf16"
 
 	"github.com/shinguakira/pdfbox-go/go/awt/geom"
 	"github.com/shinguakira/pdfbox-go/go/fontbox"
@@ -342,15 +345,14 @@ func (f *TrueTypeFont) NameToGID(name string) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		if cmap == nil {
-			// The non-strict lookup answers null for a font with no Unicode
-			// subtable, which a subsetted font usually is, and Java
-			// dereferences it. Every other name this method cannot resolve
-			// answers 0, three lines above and three below. See
-			// migration/JAVA-BUGS.md 12.
-			return 0, nil
+		// The non-strict lookup answers null for a font with no Unicode subtable,
+		// which a subsetted font usually is. Java checks for it since PDFBOX-6326
+		// and dereferenced it before. A name without a lookup goes on to the
+		// gnnnnn test below, which a name that parses as a uni name cannot pass,
+		// and so answers 0.
+		if cmap != nil {
+			return cmap.GetGlyphID(uni), nil
 		}
-		return cmap.GetGlyphID(uni), nil
 	}
 
 	// PDFBOX-5604: assume gnnnnn is a gid
@@ -371,24 +373,105 @@ var gidName = regexp.MustCompile(`^g\d+$`)
 
 // parseUniName returns the code point a uniXXXX name stands for, or -1 where
 // the name is not one.
+//
+// A Java String is a sequence of UTF-16 units, and startsWith, length and
+// substring count those, so the name is cut up as UTF-16 here, not as bytes.
 func parseUniName(name string) int {
-	if strings.HasPrefix(name, "uni") && len(name) == 7 {
-		nameLength := len(name)
-		var uniStr strings.Builder
+	units := utf16.Encode([]rune(name))
+	if strings.HasPrefix(name, "uni") && len(units) == 7 {
+		nameLength := len(units)
+		var uniStr []uint16
 		for chPos := 3; chPos+4 <= nameLength; chPos += 4 {
-			codePoint, err := strconv.ParseInt(name[chPos:chPos+4], 16, 32)
-			if err != nil {
+			codePoint, ok := javaParseInt(units[chPos:chPos+4], 16)
+			if !ok { // Java catches the NumberFormatException
 				return -1
 			}
 			if codePoint <= 0xD7FF || codePoint >= 0xE000 { // disallowed code area
-				uniStr.WriteRune(rune(codePoint))
+				// (char) codePoint keeps the low 16 bits, so a negative value, which
+				// the sign of the four units gives, comes out as a code point of 0xF001
+				// or above
+				uniStr = append(uniStr, uint16(codePoint))
 			}
 		}
-		unicode := uniStr.String()
-		if unicode == "" {
+		if len(uniStr) == 0 {
 			return -1
 		}
-		return int([]rune(unicode)[0])
+		// a name of seven units holds one group of four, so uniStr has one unit
+		// at most, and codePointAt(0) has no second one to make a pair with
+		return int(uniStr[0])
+	}
+	return -1
+}
+
+// javaParseInt is Integer.parseInt(s, radix) for a string of UTF-16 units: the
+// second result is false where Java throws a NumberFormatException.
+func javaParseInt(s []uint16, radix int) (int, bool) {
+	if len(s) == 0 {
+		return 0, false
+	}
+	var result int32
+	negative := false
+	i := 0
+	limit := int32(-math.MaxInt32)
+	if firstChar := s[0]; firstChar < '0' { // Possible leading "+" or "-"
+		if firstChar == '-' {
+			negative = true
+			limit = math.MinInt32
+		} else if firstChar != '+' {
+			return 0, false
+		}
+		if len(s) == 1 { // Cannot have lone "+" or "-"
+			return 0, false
+		}
+		i++
+	}
+	multmin := limit / int32(radix)
+	for i < len(s) {
+		// Accumulating negatively avoids surprising results near MAX_VALUE
+		digit := javaDigit(s[i], radix)
+		i++
+		if digit < 0 || result < multmin {
+			return 0, false
+		}
+		result *= int32(radix)
+		if result < limit+int32(digit) {
+			return 0, false
+		}
+		result -= int32(digit)
+	}
+	if negative {
+		return int(result), true
+	}
+	return int(-result), true
+}
+
+// javaDigit is Character.digit(ch, radix): the value of the character as a digit
+// of the radix, or -1. Beyond the ASCII digits and letters it takes the decimal
+// digits of other scripts and the fullwidth Latin letters.
+func javaDigit(ch uint16, radix int) int {
+	value := -1
+	switch {
+	case ch >= '0' && ch <= '9':
+		value = int(ch - '0')
+	case ch >= 'A' && ch <= 'Z':
+		value = int(ch-'A') + 10
+	case ch >= 'a' && ch <= 'z':
+		value = int(ch-'a') + 10
+	case ch >= 0xFF21 && ch <= 0xFF3A: // fullwidth uppercase Latin letters
+		value = int(ch-0xFF21) + 10
+	case ch >= 0xFF41 && ch <= 0xFF5A: // fullwidth lowercase Latin letters
+		value = int(ch-0xFF41) + 10
+	case unicode.IsDigit(rune(ch)):
+		// The decimal digits of a script come in runs of ten, from zero up, so
+		// the value is how far into its run the character is.
+		position := 0
+		for r := rune(ch) - 1; unicode.IsDigit(r); r-- {
+			position++
+		}
+		value = position % 10
+	}
+	if value < radix {
+		return value
 	}
 	return -1
 }

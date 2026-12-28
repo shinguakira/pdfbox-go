@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"strconv"
 	"sync"
 
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/cos"
@@ -19,33 +21,54 @@ import (
 //
 // # Java's int, all the way through
 //
-// Every calculation here is done the way Java does it: in 32-bit int, where a
-// product wraps, a shift uses only the low five bits of its count, and a byte
-// passed as an int is sign-extended. The decode parameters come straight out of
-// the PDF, so a malformed file reaches all three, and the port gives PDFBox's
-// answer for that file only if its arithmetic is Java's. Go's int is 64 bits and
-// Go's shifts do not wrap their count, and each of those once gave a different
-// answer here. conventions/java-to-go.md: "use int32 where the width is
-// load-bearing". TestPredictorAnswersWhatPDFBoxAnswers holds PDFBox's own
-// output for each case.
+// Every calculation in the row decoders is done the way Java does it: in 32-bit
+// int, where a product wraps, a shift uses only the low five bits of its count,
+// and a byte passed as an int is sign-extended. The decode parameters come
+// straight out of the PDF, so a malformed file reaches all three, and the port
+// gives PDFBox's answer for that file only if its arithmetic is Java's. Go's int
+// is 64 bits and Go's shifts do not wrap their count, and each of those once
+// gave a different answer here. conventions/java-to-go.md: "use int32 where the
+// width is load-bearing". TestPredictorAnswersWhatPDFBoxAnswers holds PDFBox's
+// own output for each case.
+//
+// The row length is the exception, because Java's is. It is a long since
+// PDFBOX-6384, a parameter that is not positive gives no row, and a row that is
+// empty or longer than a limit is refused before anything is decoded
+// (PDFBOX-6304, PDFBOX-6265).
 
 var (
 	// errPredictorIndex stands for the ArrayIndexOutOfBoundsException that
 	// Predictor.decodePredictorRow throws when the decode parameters place a
-	// sample outside its row. /Colors -2 with /Columns -1 does it: the row is
-	// two bytes long and a pixel is -1 of them.
+	// sample outside its row. wrapPredictor refuses the parameters that do it
+	// since PDFBOX-6384, so only a direct call gets here: /Colors -2 at eight
+	// bits is a pixel of -1 bytes.
 	errPredictorIndex = errors.New("filter: predictor sample outside its row")
 
-	// errNegativeRowLength is PredictorOutputStream's IOException, "Calculated
-	// row length is negative".
-	errNegativeRowLength = errors.New("filter: calculated row length is negative")
+	// errNonPositiveRowLength is PredictorOutputStream's IOException,
+	// "Calculated row length is not positive".
+	errNonPositiveRowLength = errors.New("filter: calculated row length is not positive")
 
-	// errZeroRowLength is where PDFBox gives no answer at all: a TIFF predictor
-	// whose row length is zero, over a stream that is not empty. JAVA-BUGS 88.
-	errZeroRowLength = errors.New("filter: predictor row length is zero")
+	// errRowLengthTooHigh is its IOException "Calculated row length is too
+	// high", PDFBOX-6265.
+	errRowLengthTooHigh = errors.New("filter: calculated row length is too high")
 )
 
-// copyBuffers holds the buffers decodePredictor copies unpredicted data through.
+// SysPropPredictorMaxRowLength names the environment variable that sets the
+// limit on the length of a predictor's row, in bytes.
+//
+// Port of Filter.SYSPROP_PREDICTOR_MAX_ROW_LENGTH, which Java reads with
+// System.getProperty; Go has no system properties, so the port reads the
+// environment under the same name, as it does for SysPropCCITTFaxMaxBytes. The
+// example in that constant's javadoc sets the CCITT property, not this one,
+// which looks like a copy-and-paste slip.
+const SysPropPredictorMaxRowLength = "org.apache.pdfbox.filter.predictormaxrowlength"
+
+// defaultMaxPredictorRowLength is the limit when the environment sets none:
+// "PDFBOX-6265: prevent OOM with extreme values".
+const defaultMaxPredictorRowLength int64 = 10_000_000
+
+// copyBuffers holds the buffers predictorDecoder.decode copies unpredicted data
+// through.
 var copyBuffers = sync.Pool{New: func() any {
 	buffer := make([]byte, 32*1024)
 	return &buffer
@@ -223,18 +246,19 @@ func abs(v int) int {
 }
 
 // calculateRowLength returns the number of bytes one row occupies, rounded up
-// to a whole byte.
+// to a whole byte, or 0 for a parameter that is not positive.
 //
-// Port of Predictor.calculateRowLength, in Java's int: the products wrap, and
-// the division is of the wrapped value. /Colors is at most 32 by the time it
-// gets here, but /BitsPerComponent and /Columns are whatever the PDF says, and a
-// product that wraps to a small row in Java has to wrap to the same row here. In
-// Go's int it would not wrap, and the port would allocate a row PDFBox never
-// does: /Columns 1073741825 at 4 bits is a one-byte row in Java and 512 MB in
-// 64 bits.
-func calculateRowLength(colors, bitsPerComponent, columns int) int {
-	bitsPerPixel := int32(colors) * int32(bitsPerComponent)
-	return int((int32(columns)*bitsPerPixel + 7) / 8)
+// Port of Predictor.calculateRowLength. Since PDFBOX-6384 it is a long, "to
+// avoid an overflow to a small row length with huge parameters": in 32 bits
+// /Columns 1073741825 at 4 bits was a row of one byte. The test of each
+// parameter keeps two negatives from multiplying into a positive.
+func calculateRowLength(colors, bitsPerComponent, columns int) int64 {
+	if colors <= 0 || bitsPerComponent <= 0 || columns <= 0 {
+		return 0
+	}
+	// long to avoid an overflow to a small row length with huge parameters
+	bitsPerPixel := int64(colors) * int64(bitsPerComponent)
+	return (int64(columns)*bitsPerPixel + 7) / 8
 }
 
 // getBitSeq reads a bit field out of a byte.
@@ -282,24 +306,85 @@ func readPredictorParams(decodeParams cos.ReadOnlyDictionary) predictorParams {
 	return p
 }
 
-// decodePredictor reads predicted rows from r and writes the decoded data to w.
+// predictorDecoder is what Predictor.wrapPredictor returns: how a stream is to
+// be decoded, which is through a predictor or, where there is none, not at all.
+// Java's is an output stream that the data is written into; the port's is
+// pulled over a reader, because a decoder here is a reader-to-writer copy.
+type predictorDecoder struct {
+	params predictorParams
+
+	// rowLength is the length of a row in bytes, once it has been checked. Only
+	// a predictor above 1 has one.
+	rowLength int
+}
+
+// wrapPredictor decides how a stream is decoded, and refuses the parameters
+// that PredictorOutputStream's constructor refuses, before any data is read.
 //
-// Port of Predictor.wrapPredictor and PredictorOutputStream. Java wraps the
-// destination and pushes bytes through it; the port pulls instead, because a
-// decoder here is a reader-to-writer copy. The rows are assembled the same way
-// either way, and what comes out is Java's:
+// Port of Predictor.wrapPredictor and that constructor:
 //
 //   - Only a predictor above 1 wraps the stream. 0 and below pass the data
 //     through untouched, as 1 does.
-//   - A negative row length is refused before anything is read, as the
-//     constructor refuses it.
+//   - A row length that is not positive is refused, whatever the predictor is:
+//     PDFBOX-6304, which closed JAVA-BUGS 88.
+//   - So is a row length above the limit: PDFBOX-6265.
+func wrapPredictor(params predictorParams) (*predictorDecoder, error) {
+	if params.predictor <= 1 {
+		// "If no predictor is specified, the original stream is returned."
+		return &predictorDecoder{params: params}, nil
+	}
+
+	length := calculateRowLength(params.colors, params.bitsPerComponent, params.columns)
+	if length <= 0 {
+		// A zero row length (e.g. /Columns 0) would leave write() making no
+		// progress, a non-terminating loop for non-PNG predictors; reject it
+		// alongside negatives.
+		return nil, fmt.Errorf("%w: %d", errNonPositiveRowLength, length)
+	}
+	// PDFBOX-6265: prevent OOM with extreme values
+	if length > maxPredictorRowLength() {
+		return nil, fmt.Errorf("%w: %d (colors: %d, bitsPerComponent: %d, columns: %d)",
+			errRowLengthTooHigh, length, params.colors, params.bitsPerComponent, params.columns)
+	}
+	// Java's `(int) length`, which only a limit raised past the int range lets
+	// wrap. It then makes an array of the wrapped size: a negative one throws
+	// NegativeArraySizeException, and an empty one is a write loop that never
+	// moves. The port refuses both.
+	rowLength := int(int32(length))
+	if rowLength <= 0 {
+		return nil, fmt.Errorf("%w: %d", errNonPositiveRowLength, rowLength)
+	}
+	return &predictorDecoder{params: params, rowLength: rowLength}, nil
+}
+
+// maxPredictorRowLength is the limit on the length of a row: 10_000_000 bytes,
+// unless the environment names another. A value that is not a number, or is not
+// above zero, is ignored.
+//
+// Java's Long.parseLong also reads digits that are not ASCII, which
+// strconv.ParseInt does not; a value written in them is ignored here.
+func maxPredictorRowLength() int64 {
+	maxRowLength := defaultMaxPredictorRowLength
+	if sysProp, ok := os.LookupEnv(SysPropPredictorMaxRowLength); ok {
+		if parsed, err := strconv.ParseInt(sysProp, 10, 64); err == nil && parsed > 0 {
+			maxRowLength = parsed
+		}
+		// else ignore zero/negative values, and a value that is not a number
+	}
+	return maxRowLength
+}
+
+// decode reads predicted rows from r and writes the decoded data to w.
+//
+// Port of PredictorOutputStream.write and flush. Java wraps the destination and
+// pushes bytes through it; the port pulls instead. The rows are assembled the
+// same way either way, and what comes out is Java's:
+//
 //   - A PNG row starts with its algorithm: a signed Java byte, plus 10.
 //   - The last row may be short. flush fills the rest of it with zeros and
 //     decodes it whole, so the output is always a whole number of rows.
-//   - A zero row length is allowed. A PNG predictor then takes every byte for a
-//     row's algorithm and writes nothing. A TIFF predictor is JAVA-BUGS 88.
-func decodePredictor(w io.Writer, r io.Reader, params predictorParams) error {
-	if params.predictor <= 1 {
+func (d *predictorDecoder) decode(w io.Writer, r io.Reader) error {
+	if d.params.predictor <= 1 {
 		// io.Copy would allocate 32 KB for each stream whose source has no
 		// WriteTo and whose destination has no ReadFrom, which is a flate
 		// stream going into a ReadWriteBuffer. A source that has WriteTo still
@@ -310,34 +395,15 @@ func decodePredictor(w io.Writer, r io.Reader, params predictorParams) error {
 		return err
 	}
 
-	rowLength := calculateRowLength(params.colors, params.bitsPerComponent, params.columns)
-	if rowLength < 0 {
-		return fmt.Errorf("%w: %d", errNegativeRowLength, rowLength)
-	}
-
 	// A PNG predictor writes the algorithm as a leading byte on every row; a
 	// TIFF predictor applies one algorithm to the whole stream.
-	perRow := params.predictor >= 10
+	perRow := d.params.predictor >= 10
 
 	br := bufio.NewReader(r)
 
-	if rowLength == 0 && !perRow {
-		// JAVA-BUGS 88. PredictorOutputStream.write copies nothing into a row
-		// that holds nothing, counts it full, writes it and goes round again
-		// without moving, so given a single byte PDFBox never returns. An empty
-		// stream never enters that loop, and PDFBox answers it with nothing.
-		if _, err := br.Peek(1); err != nil {
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			return err
-		}
-		return errZeroRowLength
-	}
-
-	currentRow := make([]byte, rowLength)
-	lastRow := make([]byte, rowLength)
-	predictor := params.predictor
+	currentRow := make([]byte, d.rowLength)
+	lastRow := make([]byte, d.rowLength)
+	predictor := d.params.predictor
 
 	for {
 		if perRow {
@@ -366,8 +432,8 @@ func decodePredictor(w io.Writer, r io.Reader, params predictorParams) error {
 			clear(currentRow[n:])
 		}
 
-		if err := decodePredictorRow(predictor, params.colors, params.bitsPerComponent, params.columns,
-			currentRow, lastRow); err != nil {
+		if err := decodePredictorRow(predictor, d.params.colors, d.params.bitsPerComponent,
+			d.params.columns, currentRow, lastRow); err != nil {
 			return err
 		}
 		if _, err := w.Write(currentRow); err != nil {

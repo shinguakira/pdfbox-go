@@ -74,8 +74,8 @@ func TestArrayConvertStrings(t *testing.T) {
 		t.Fatalf("ToStringStringList() length = %d, want 3", len(list))
 	}
 	for i, want := range []string{"A", "B", "C"} {
-		if list[i] == nil || *list[i] != want {
-			t.Errorf("ToStringStringList()[%d] = %v, want %q", i, list[i], want)
+		if list[i] != want {
+			t.Errorf("ToStringStringList()[%d] = %q, want %q", i, list[i], want)
 		}
 	}
 }
@@ -470,5 +470,73 @@ func TestArraySetStringKeepsEmpty(t *testing.T) {
 	}
 	if got := s.Value(); got != "" {
 		t.Errorf("entry 0 = %q, want the empty string", got)
+	}
+}
+
+// TestArrayToNameStringListSkipsWhatIsNotAName is toCOSNameStringList since
+// PDFBOX-6321 (a034ce948): `.filter(COSName.class::isInstance)` ahead of the
+// cast, so an entry that is not a name is passed over rather than raising
+// ClassCastException.
+//
+// The stream reads the entries as they are stored, which is why an indirect
+// reference to a name is not a COSName either, and why a null entry is passed
+// over too.
+func TestArrayToNameStringListSkipsWhatIsNotAName(t *testing.T) {
+	a := NewArray()
+	a.Add(NewStringObj("x"))
+	a.Add(GetPDFName("adbe.pkcs7.detached"))
+	a.Add(IntegerOne)
+	a.Add(nil)
+	a.Add(NewObject(GetPDFName("D")))
+	a.Add(GetPDFName("E"))
+
+	list := a.ToNameStringList()
+	want := []string{"adbe.pkcs7.detached", "E"}
+	if len(list) != len(want) {
+		t.Fatalf("ToNameStringList() = %q, want %q", list, want)
+	}
+	for i := range want {
+		if list[i] != want[i] {
+			t.Errorf("ToNameStringList()[%d] = %q, want %q", i, list[i], want[i])
+		}
+	}
+
+	// no name at all is an empty list, which is what Collectors.toList() gives
+	none := NewArray()
+	none.Add(NewStringObj("x"))
+	if got := none.ToNameStringList(); got == nil || len(got) != 0 {
+		t.Errorf("ToNameStringList() of no names = %#v, want an empty list", got)
+	}
+}
+
+// TestArrayToStringStringListSkipsWhatIsNotAString is toCOSStringStringList
+// since PDFBOX-6321 (a034ce948): `.filter(COSString.class::isInstance)` ahead of
+// the cast. What it answers is the strings alone, with no place kept for an
+// entry that is not one, and an indirect reference to a string is not a
+// COSString either.
+func TestArrayToStringStringListSkipsWhatIsNotAString(t *testing.T) {
+	a := NewArray()
+	a.Add(GetPDFName("x"))
+	a.Add(NewStringObj("A"))
+	a.Add(IntegerThree)
+	a.Add(nil)
+	a.Add(NewObject(NewStringObj("C")))
+	a.Add(NewStringObj("B"))
+
+	list := a.ToStringStringList()
+	want := []string{"A", "B"}
+	if len(list) != len(want) {
+		t.Fatalf("ToStringStringList() = %q, want %q", list, want)
+	}
+	for i := range want {
+		if list[i] != want[i] {
+			t.Errorf("ToStringStringList()[%d] = %q, want %q", i, list[i], want[i])
+		}
+	}
+
+	none := NewArray()
+	none.Add(GetPDFName("x"))
+	if got := none.ToStringStringList(); got == nil || len(got) != 0 {
+		t.Errorf("ToStringStringList() of no strings = %#v, want an empty list", got)
 	}
 }

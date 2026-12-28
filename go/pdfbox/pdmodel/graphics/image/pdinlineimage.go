@@ -168,13 +168,7 @@ func (x *PDInlineImage) Filters() []string {
 	case *cos.Name:
 		return []string{value.Name()}
 	case *cos.Array:
-		names := make([]string, 0, value.Size())
-		for i := 0; i < value.Size(); i++ {
-			if name, ok := value.GetObject(i).(*cos.Name); ok {
-				names = append(names, name.Name())
-			}
-		}
-		return names
+		return value.ToNameStringList()
 	}
 	return nil
 }

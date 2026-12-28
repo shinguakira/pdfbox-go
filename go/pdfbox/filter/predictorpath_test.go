@@ -12,32 +12,34 @@ import (
 // The predictor the way a PDF reaches it: through FlateDecode or LZWDecode,
 // with /DecodeParms read out of the stream dictionary.
 //
-// Java has no test at this level -- PredictorTest covers getBitSeq and
-// calcSetBitSeq and nothing else -- so every expected value below is PDFBox's
-// own output. Each was taken by running FlateFilter.decode or LZWFilter.decode,
-// compiled from this repository's Java tree the way
-// migration/scripts/run-oracle.ps1 compiles it, over the same raw bytes and the
-// same parameters. None was worked out from the Go.
+// Java has no test at this level -- PredictorTest covers getBitSeq,
+// calcSetBitSeq and the refusal of a row length, and nothing else -- so every
+// expected value below is PDFBox's own output. Each was taken by running
+// FlateFilter.decode or LZWFilter.decode, compiled from this repository's Java
+// tree the way migration/scripts/run-oracle.ps1 compiles it, over the same raw
+// bytes and the same parameters. None was worked out from the Go. The cases
+// about the row length were taken again on 2026-12-22, from the Java after
+// PDFBOX-6304, PDFBOX-6265 and PDFBOX-6384.
 //
 // The cases are where a reading of the port against Predictor.java found the
 // two answering differently:
 //
 //   - wrapPredictor clamps /Colors to 32 before anything else sees it.
-//   - Every product is Java's 32-bit int, bytes per pixel as well as row length.
+//   - The row length is a long, and a parameter that is not positive gives no
+//     row at all (PDFBOX-6384); the sizes in the row decoders are Java's 32-bit
+//     int, bytes per pixel as well as the rest.
+//   - A row length that is not positive, or above the limit, is an IOException
+//     before any data is read, whatever the data is (PDFBOX-6304, PDFBOX-6265).
 //   - The last row may be short. PredictorOutputStream.flush fills it with zeros
 //     and decodes it whole.
 //   - A PNG row's algorithm byte is a signed Java byte plus 10, so 0xF8 is
 //     predictor 2.
 //   - Only a predictor above 1 is applied; 0 and below pass the data through.
-//   - A row length of zero is not an error, and parameters that are each
-//     nonsense can still multiply to a row PDFBox decodes.
-//   - A negative bytes per pixel throws ArrayIndexOutOfBoundsException, which
-//     the port answers as errPredictorIndex.
 //   - For a bit depth that does not divide 8, Java reads the bits of a component
 //     that crosses a byte boundary through the sign extension of that byte.
 //
-// The one case PDFBox has no answer for, a TIFF predictor with a zero row
-// length, is JAVA-BUGS 88 and has its own test.
+// A zero row length is JAVA-BUGS 88, which Apache closed with PDFBOX-6304; its
+// test is in javabug88_test.go.
 func TestPredictorAnswersWhatPDFBoxAnswers(t *testing.T) {
 	type params = map[*cos.Name]int
 	cases := []struct {
@@ -91,13 +93,13 @@ func TestPredictorAnswersWhatPDFBoxAnswers(t *testing.T) {
 				"22242628 2a2c2e30 32343638 3a3c3e40 42444648 4a4c4e50 52545658 5a5c5e60",
 		},
 		{
-			// 4 * 1073741828 is 16 in 32 bits, so a pixel is two bytes; and
-			// 3 * 4 * 1073741828 is 48, so a row is six.
-			name:   "bytes per pixel wraps as the row length does",
-			filter: Flate{},
-			params: params{cos.Predictor: 11, cos.Colors: 4, cos.BitsPerComponent: 1073741828, cos.Columns: 3},
-			raw:    "01010203040506" + "010a0b0c0d0e0f",
-			want:   "01020406090c" + "0a0b16182427",
+			// 4 * 1073741828 was 16 in 32 bits, which made a row of six bytes.
+			// It is 4294967312 in a long, and a row of 1610612742 bytes.
+			name:    "a pixel wider than an int is a row too long",
+			filter:  Flate{},
+			params:  params{cos.Predictor: 11, cos.Colors: 4, cos.BitsPerComponent: 1073741828, cos.Columns: 3},
+			raw:     "01010203040506" + "010a0b0c0d0e0f",
+			wantErr: errRowLengthTooHigh,
 		},
 		{
 			name:   "a short last row is completed with zeros",
@@ -163,49 +165,53 @@ func TestPredictorAnswersWhatPDFBoxAnswers(t *testing.T) {
 			want:   "a5d55a",
 		},
 		{
-			name:   "an empty stream with a zero TIFF row length",
-			filter: Flate{},
-			params: params{cos.Predictor: 2, cos.Columns: 0},
-			raw:    "",
-			want:   "",
+			// PDFBox: IOException "Calculated row length is not positive: 0",
+			// before it reads a byte, so an empty stream is refused as well
+			name:    "a zero TIFF row length over an empty stream",
+			filter:  Flate{},
+			params:  params{cos.Predictor: 2, cos.Columns: 0},
+			raw:     "",
+			wantErr: errNonPositiveRowLength,
 		},
 		{
-			name:   "a zero PNG row length reads every byte as an algorithm",
-			filter: Flate{},
-			params: params{cos.Predictor: 12, cos.Columns: 0},
-			raw:    "02010203",
-			want:   "",
+			name:    "a zero PNG row length",
+			filter:  Flate{},
+			params:  params{cos.Predictor: 12, cos.Columns: 0},
+			raw:     "02010203",
+			wantErr: errNonPositiveRowLength,
 		},
 		{
-			// -1 * -2 * 8 is a row of 2 and (-16 + 7) / 8 is a pixel of -1
-			name:    "a negative pixel is outside the row for Sub",
+			// -2 colours of 8 bits in a single column: no row, however the
+			// two negatives multiply
+			name:    "a negative /Colors for Sub",
 			filter:  Flate{},
 			params:  params{cos.Predictor: 11, cos.Colors: -2, cos.BitsPerComponent: 8, cos.Columns: -1},
 			raw:     "010102",
-			wantErr: errPredictorIndex,
+			wantErr: errNonPositiveRowLength,
 		},
 		{
-			name:    "a negative pixel is outside the row for Average",
+			name:    "a negative /Colors for Average",
 			filter:  Flate{},
 			params:  params{cos.Predictor: 13, cos.Colors: -2, cos.BitsPerComponent: 8, cos.Columns: -1},
 			raw:     "030102",
-			wantErr: errPredictorIndex,
+			wantErr: errNonPositiveRowLength,
 		},
 		{
-			// PDFBox: IOException "Calculated row length is negative: -1"
-			name:    "a negative row length",
+			// PDFBox: IOException "Calculated row length is not positive: 0"
+			name:    "a negative /Columns",
 			filter:  Flate{},
 			params:  params{cos.Predictor: 12, cos.Columns: -2},
 			raw:     "0001",
-			wantErr: errNegativeRowLength,
+			wantErr: errNonPositiveRowLength,
 		},
 		{
-			// -1 * -8 is a pixel of one byte, so Up decodes normally
-			name:   "two negative parameters that make a row",
-			filter: Flate{},
-			params: params{cos.Predictor: 12, cos.Colors: -1, cos.BitsPerComponent: -8, cos.Columns: 2},
-			raw:    "020102" + "020303",
-			want:   "0102" + "0405",
+			// -1 * -8 is a pixel of one byte in 32-bit arithmetic, which made a
+			// row of two bytes and decoded it. PDFBOX-6384 gives no row.
+			name:    "two negative parameters",
+			filter:  Flate{},
+			params:  params{cos.Predictor: 12, cos.Colors: -1, cos.BitsPerComponent: -8, cos.Columns: 2},
+			raw:     "020102" + "020303",
+			wantErr: errNonPositiveRowLength,
 		},
 		{
 			name:   "the ordinary cross-reference shape",

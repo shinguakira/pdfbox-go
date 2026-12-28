@@ -65,8 +65,8 @@ func (m *PDMarkInfo) IsSuspect() bool {
 
 // SetSuspect sets whether the tagging is suspect.
 //
-// Java ignores its argument and always writes false, so /Suspects could never
-// be raised through it. See migration/JAVA-BUGS.md 37.
+// Java writes its argument since PDFBOX-6312. It ignored it and always wrote
+// false before, so /Suspects could never be raised through it.
 func (m *PDMarkInfo) SetSuspect(suspect bool) {
 	m.dictionary.SetBoolean(keySuspects, suspect)
 }

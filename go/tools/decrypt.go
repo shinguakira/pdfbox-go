@@ -89,7 +89,12 @@ func (d *Decrypt) Call() int {
 		d.printlnErr("Error: Document is not encrypted.")
 		return 1
 	}
-	if !document.CurrentAccessPermission().IsOwnerPermission() {
+	owner, err := isOwner(document)
+	if err != nil {
+		d.printlnErr("Error decrypting document: " + err.Error())
+		return 4
+	}
+	if !owner {
 		d.printlnErr("Error: You are only allowed to decrypt a document with the owner password.")
 		return 1
 	}

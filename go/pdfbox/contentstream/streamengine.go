@@ -120,6 +120,15 @@ type StreamEngineOverrides interface {
 	Appearance(a annotation.PDAnnotation) *annotation.PDAppearanceStream
 }
 
+// The two numbers the limit on the operators run in nested streams is made of:
+// there are always at least minNestedOperators of them allowed per page, and
+// more where the page's own streams run more operators than that allows for, at
+// nestedOperatorsPerOperator for each of them. PDFBOX-6361.
+const (
+	minNestedOperators         int64 = 10_000_000
+	nestedOperatorsPerOperator int64 = 100
+)
+
 // PDFStreamEngine walks a content stream and hands each operator to the
 // processor registered for it, keeping the graphics state as it goes.
 //
@@ -137,6 +146,16 @@ type PDFStreamEngine struct {
 
 	// level counts how deep a potentially recursive operation has gone.
 	level int
+
+	// Streams called from other streams (forms, Type 3 glyphs) can call several
+	// streams each, so the work can multiply with each level although the depth
+	// is limited. The operators executed per page in streams called from within
+	// such a stream are limited in proportion to the operators executed above
+	// them, so that large pages still work, but a small page can't multiply into
+	// an endless amount of work.
+	operatorCount              int64
+	nestedOperatorCount        int64
+	nestedOperatorLimitReached bool
 
 	shouldProcessColorOperators bool
 
@@ -180,6 +199,9 @@ func (e *PDFStreamEngine) initPage(page *pdmodel.PDPage) {
 	e.graphicsStack = []*state.PDGraphicsState{state.NewPDGraphicsState(page.CropBox())}
 	e.resources = nil
 	e.initialMatrix = page.Matrix()
+	e.operatorCount = 0
+	e.nestedOperatorCount = 0
+	e.nestedOperatorLimitReached = false
 }
 
 // ProcessPage initializes the engine and processes the contents of the page.
@@ -220,6 +242,10 @@ func (e *PDFStreamEngine) processStream(contentStream PDContentStream) error {
 
 // processStreamOperators processes the operators of the given content stream.
 func (e *PDFStreamEngine) processStreamOperators(contentStream PDContentStream) error {
+	if e.level > 1 && e.nestedOperatorLimitReached {
+		// limit reached and already logged, skip the stream without parsing it
+		return nil
+	}
 	var arguments []cos.Base
 
 	content, err := ContentsForStreamParsing(contentStream)
@@ -249,6 +275,22 @@ func (e *PDFStreamEngine) processStreamOperators(contentStream PDContentStream) 
 			return nil
 		}
 		if op, ok := token.(*operator.Operator); ok {
+			if e.level <= 1 {
+				e.operatorCount++
+			} else if e.nestedOperatorLimitReached {
+				return nil
+			} else {
+				e.nestedOperatorCount++
+				if e.nestedOperatorCount > max(minNestedOperators,
+					nestedOperatorsPerOperator*e.operatorCount) {
+					e.nestedOperatorLimitReached = true
+					slog.Error("contentstream: too many operators in nested streams on "+
+						"this page, skipping the remaining nested streams",
+						"operators", e.operatorCount,
+						"nestedOperators", e.nestedOperatorCount-1)
+					return nil
+				}
+			}
 			if _, isCharProc := contentStream.(*type3CharProcStream); isFirstOperator &&
 				isCharProc && op.Name() == operator.Type3D1 {
 				e.shouldProcessColorOperators = false

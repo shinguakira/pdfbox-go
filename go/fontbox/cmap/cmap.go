@@ -35,18 +35,26 @@ type CMap struct {
 	codespaceRanges []*CodespaceRange
 
 	// Unicode mappings
+	//
+	// The values are pointers because the Java maps hold null, which
+	// CMapParser.createStringFromBytes answers for a value of no bytes: a nil
+	// pointer is that null. See addCharMapping.
+	//
 	// one byte input values
-	charToUnicodeOneByte map[int]string
+	charToUnicodeOneByte map[int]*string
 	// two byte input values
-	charToUnicodeTwoBytes map[int]string
+	charToUnicodeTwoBytes map[int]*string
 	// 3 / 4 byte input values
-	charToUnicodeMoreBytes map[int]string
+	charToUnicodeMoreBytes map[int]*string
 
 	// CID mappings
 	// map with all code to cid mappings organized by the origin byte length of
 	// the input value
 	codeToCid       map[int]map[int]int
 	codeToCidRanges []*cidRange
+
+	// the CMaps this one inherits from through the usecmap operator, see useCmap
+	parentCMaps []*CMap
 
 	// inverted map
 	unicodeToByteCodes map[string][]byte
@@ -60,9 +68,9 @@ func newCMap() *CMap {
 		cmapType:               -1,
 		minCodeLength:          4,
 		minCidLength:           4,
-		charToUnicodeOneByte:   map[int]string{},
-		charToUnicodeTwoBytes:  map[int]string{},
-		charToUnicodeMoreBytes: map[int]string{},
+		charToUnicodeOneByte:   map[int]*string{},
+		charToUnicodeTwoBytes:  map[int]*string{},
+		charToUnicodeMoreBytes: map[int]*string{},
 		codeToCid:              map[int]map[int]int{},
 		unicodeToByteCodes:     map[string][]byte{},
 		spaceMapping:           -1,
@@ -71,7 +79,15 @@ func newCMap() *CMap {
 
 // HasCIDMappings tells if this cmap has any CID mappings.
 func (c *CMap) HasCIDMappings() bool {
-	return len(c.codeToCid) != 0 || len(c.codeToCidRanges) != 0
+	if len(c.codeToCid) != 0 || len(c.codeToCidRanges) != 0 {
+		return true
+	}
+	for _, parentCMap := range c.parentCMaps {
+		if parentCMap.HasCIDMappings() {
+			return true
+		}
+	}
+	return false
 }
 
 // HasUnicodeMappings tells if this cmap has any Unicode mappings.
@@ -109,15 +125,22 @@ func (c *CMap) ToUnicode(code int) (string, bool) {
 // character code of the given length.
 func (c *CMap) ToUnicodeLength(code, length int) (string, bool) {
 	if length == 1 {
-		unicode, ok := c.charToUnicodeOneByte[code]
-		return unicode, ok
+		return unicodeOf(c.charToUnicodeOneByte[code])
 	}
 	if length == 2 {
-		unicode, ok := c.charToUnicodeTwoBytes[code]
-		return unicode, ok
+		return unicodeOf(c.charToUnicodeTwoBytes[code])
 	}
-	unicode, ok := c.charToUnicodeMoreBytes[code]
-	return unicode, ok
+	return unicodeOf(c.charToUnicodeMoreBytes[code])
+}
+
+// unicodeOf is what Java's `map.get(code)` answers over one of the three
+// tables: null for a code that is not in the table and for one that is, with a
+// null value. The second result is false for both.
+func unicodeOf(unicode *string) (string, bool) {
+	if unicode == nil {
+		return "", false
+	}
+	return *unicode, true
 }
 
 // ToUnicodeBytes returns the sequence of Unicode characters for the given
@@ -168,15 +191,7 @@ func (c *CMap) ReadCode(in *bytes.Reader) (int, error) {
 
 // ToCIDBytes returns the CID for the given character code.
 func (c *CMap) ToCIDBytes(code []byte) int {
-	if !c.HasCIDMappings() || len(code) < c.minCidLength || len(code) > c.maxCidLength {
-		return 0
-	}
-	if codeToCidMap, ok := c.codeToCid[len(code)]; ok {
-		if cid, ok := codeToCidMap[ToInt(code)]; ok {
-			return cid
-		}
-	}
-	return c.toCIDFromRangesBytes(code)
+	return c.ToCIDLength(ToInt(code), len(code))
 }
 
 // ToCID returns the CID for the given character code.
@@ -188,75 +203,99 @@ func (c *CMap) ToCIDBytes(code []byte) int {
 // Example: the two byte value 0x00, 0x65 maps to 0x20. An input value of 0x65
 // always returns 0x20 even if the value has an origin byte length of 1.
 func (c *CMap) ToCID(code int) int {
-	if !c.HasCIDMappings() {
-		return 0
+	for length := c.minCidLength; length <= c.maxCidLength; length++ {
+		if cid := c.findCID(code, length); cid != -1 {
+			return cid
+		}
 	}
-	cid := 0
-	length := c.minCidLength
-	for cid == 0 && length <= c.maxCidLength {
-		cid = c.ToCIDLength(code, length)
-		length++
-	}
-	return cid
+	return 0
 }
 
 // ToCIDLength returns the CID for the given character code, length being the
 // origin byte length of the code.
 func (c *CMap) ToCIDLength(code, length int) int {
-	if !c.HasCIDMappings() || length < c.minCidLength || length > c.maxCidLength {
-		return 0
+	if cid := c.findCID(code, length); cid != -1 {
+		return cid
+	}
+	return 0
+}
+
+// findCID returns the CID this CMap, or one of the CMaps it inherits from, maps
+// the given character code to, or -1 if none of them maps it. CID 0 is the
+// .notdef glyph and a CMap may map a code to it deliberately, so "mapped to 0"
+// has to be told apart from "not mapped" while the usecmap chain is walked. The
+// public methods report both as 0.
+//
+// length is the origin byte length of the code.
+func (c *CMap) findCID(code, length int) int {
+	if length < c.minCidLength || length > c.maxCidLength {
+		return -1
 	}
 	if codeToCidMap, ok := c.codeToCid[length]; ok {
 		if cid, ok := codeToCidMap[code]; ok {
 			return cid
 		}
 	}
-	return c.toCIDFromRanges(code, length)
+	if cidFromRange := c.toCIDFromRanges(code, length); cidFromRange != -1 {
+		return cidFromRange
+	}
+	// this CMap doesn't map the code itself, so ask the ones it inherits from
+	for _, parentCMap := range c.parentCMaps {
+		if parentCid := parentCMap.findCID(code, length); parentCid != -1 {
+			return parentCid
+		}
+	}
+	return -1
 }
 
-// toCIDFromRanges returns the CID for the given character code.
+// toCIDFromRanges returns the CID the CID ranges of this CMap map the given
+// character code to, or -1 if no range covers the code.
 func (c *CMap) toCIDFromRanges(code, length int) int {
 	for _, r := range c.codeToCidRanges {
 		if ch := r.Map(code, length); ch != -1 {
 			return ch
 		}
 	}
-	return 0
-}
-
-// toCIDFromRangesBytes returns the CID for the given character code.
-func (c *CMap) toCIDFromRangesBytes(code []byte) int {
-	for _, r := range c.codeToCidRanges {
-		if ch := r.MapBytes(code); ch != -1 {
-			return ch
-		}
-	}
-	return 0
+	return -1
 }
 
 // addCharMapping adds a character code to Unicode character sequence mapping.
-func (c *CMap) addCharMapping(codes []byte, unicode string) {
+//
+// The Unicode characters are a pointer because Java's is a String that may be
+// null: CMapParser.createStringFromBytes answers null for a value of no bytes,
+// and the parser passes it on. The code is entered with that null as its value.
+func (c *CMap) addCharMapping(codes []byte, unicode *string) {
 	switch len(codes) {
 	case 1:
 		index, _ := GetIndexValue(codes)
 		c.charToUnicodeOneByte[index] = unicode
-		c.unicodeToByteCodes[unicode] = GetByteValue(codes)
+		c.putByteCodes(unicode, GetByteValue(codes))
 	case 2:
 		index, _ := GetIndexValue(codes)
 		c.charToUnicodeTwoBytes[index] = unicode
-		c.unicodeToByteCodes[unicode] = GetByteValue(codes)
+		c.putByteCodes(unicode, GetByteValue(codes))
 	case 3, 4:
 		c.charToUnicodeMoreBytes[ToInt(codes)] = unicode
 		clone := make([]byte, len(codes))
 		copy(clone, codes)
-		c.unicodeToByteCodes[unicode] = clone
+		c.putByteCodes(unicode, clone)
 	default:
 		slog.Warn("Mappings with more than 4 bytes aren't supported yet",
 			"length", len(codes))
 	}
 	// fixme: ugly little hack
-	if unicode == space {
+	if unicode != nil && *unicode == space {
 		c.spaceMapping = ToInt(codes)
+	}
+}
+
+// putByteCodes is Java's `unicodeToByteCodes.put(unicode, codes)`. A HashMap
+// takes a null key and the Go map cannot, so the entry a null value would make
+// is left out: the lookup that could ask for it takes a string, and a string is
+// never null.
+func (c *CMap) putByteCodes(unicode *string, codes []byte) {
+	if unicode != nil {
+		c.unicodeToByteCodes[*unicode] = codes
 	}
 }
 
@@ -304,8 +343,10 @@ func (c *CMap) addCodespaceRange(r *CodespaceRange) {
 	c.minCodeLength = min(c.minCodeLength, r.CodeLength())
 }
 
-// useCmap is the implementation of the usecmap operator. This will copy all of
-// the mappings from one cmap to another.
+// useCmap is the implementation of the usecmap operator. This will copy the
+// codespace ranges and the Unicode mappings of one cmap to another. The CID
+// mappings are not copied: the cmap is kept as a parent, which findCID asks for
+// the codes this CMap doesn't map itself.
 func (c *CMap) useCmap(cmap *CMap) {
 	for _, r := range cmap.codespaceRanges {
 		c.addCodespaceRange(r)
@@ -320,15 +361,15 @@ func (c *CMap) useCmap(cmap *CMap) {
 		c.charToUnicodeMoreBytes[k] = v
 	}
 	for k, v := range cmap.charToUnicodeOneByte {
-		// Java writes k % 0xFF here, not k & 0xFF, so the one code 255 comes
-		// back out as 0. The two branches beside it mask. See
-		// migration/JAVA-BUGS.md 16.
-		c.unicodeToByteCodes[v] = []byte{byte(k & 0xFF)}
+		// Java masks with k & 0xFF here since PDFBOX-6325, as the two branches
+		// beside it do. It wrote k % 0xFF before, so the one code 255 came back
+		// out as 0.
+		c.putByteCodes(v, []byte{byte(k & 0xFF)})
 	}
 	for k, v := range cmap.charToUnicodeTwoBytes {
-		c.unicodeToByteCodes[v] = []byte{
+		c.putByteCodes(v, []byte{
 			byte((uint32(k) >> 8) & 0xFF), byte(k & 0xFF),
-		}
+		})
 	}
 	for k, v := range cmap.charToUnicodeMoreBytes {
 		var bar []byte
@@ -345,21 +386,12 @@ func (c *CMap) useCmap(cmap *CMap) {
 				byte((uint32(k) >> 8) & 0xFF), byte(k & 0xFF),
 			}
 		}
-		c.unicodeToByteCodes[v] = bar
+		c.putByteCodes(v, bar)
 	}
-	for key, value := range cmap.codeToCid {
-		existingMapping, ok := c.codeToCid[key]
-		if !ok {
-			// Java's putIfAbsent stores the very map it was handed, so the two
-			// CMaps share it from here on.
-			c.codeToCid[key] = value
-			continue
-		}
-		for k, v := range value {
-			existingMapping[k] = v
-		}
-	}
-	c.codeToCidRanges = append(c.codeToCidRanges, cmap.codeToCidRanges...)
+	// The parent is kept, not merged: it is asked only for codes this CMap
+	// doesn't map itself, so this CMap's own mappings win and a usecmap chain
+	// resolves nearest-first. See ToCIDLength.
+	c.parentCMaps = append(c.parentCMaps, cmap)
 	c.maxCodeLength = max(c.maxCodeLength, cmap.maxCodeLength)
 	c.minCodeLength = min(c.minCodeLength, cmap.minCodeLength)
 	c.maxCidLength = max(c.maxCidLength, cmap.maxCidLength)

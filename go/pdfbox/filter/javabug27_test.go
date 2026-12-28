@@ -6,7 +6,11 @@ package filter
 
 import (
 	"bytes"
+	"errors"
+	"io"
+	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/cos"
 )
@@ -52,5 +56,32 @@ func TestASCII85StillEndsAtTheEndOfItsSource(t *testing.T) {
 	}
 	if !bytes.Equal(out.Bytes(), []byte{0}) {
 		t.Errorf("a group cut short decoded to %v, want one zero byte", out.Bytes())
+	}
+}
+
+// TestASCII85ReadErrorIsNotTheEndOfTheStream is the other result of
+// `in.read()`. -1 is the end of the stream and nothing else is; an IOException
+// out of it is not caught anywhere in `read()`, so it leaves the filter and the
+// caller sees it.
+//
+// The expected value is that error itself, wherever in a group the source
+// fails: before the first character, between two groups, and in the middle of
+// one. A decoder that took the failure for the end would answer success with
+// whatever it had decoded.
+func TestASCII85ReadErrorIsNotTheEndOfTheStream(t *testing.T) {
+	failure := errors.New("the source failed")
+	for _, c := range []struct {
+		name   string
+		source io.Reader
+	}{
+		{"before any group", iotest.ErrReader(failure)},
+		{"between two groups", io.MultiReader(strings.NewReader("87cUR"), iotest.ErrReader(failure))},
+		{"inside a group", io.MultiReader(strings.NewReader("87"), iotest.ErrReader(failure))},
+	} {
+		var out bytes.Buffer
+		_, err := ASCII85{}.Decode(&out, c.source, cos.NewDictionary(), 0)
+		if !errors.Is(err, failure) {
+			t.Errorf("%s: Decode returned %v, want the source's own error", c.name, err)
+		}
 	}
 }

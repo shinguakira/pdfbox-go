@@ -218,7 +218,7 @@ func (f *PDChoice) valueFor(name *cos.Name) []string {
 	case *cos.StringObj:
 		return []string{value.Value()}
 	case *cos.Array:
-		return stringList(value)
+		return value.ToStringStringList()
 	}
 	return []string{}
 }

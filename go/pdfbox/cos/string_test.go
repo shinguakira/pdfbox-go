@@ -2,6 +2,7 @@ package cos
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -126,6 +127,21 @@ func TestStringObjValue(t *testing.T) {
 	lineFeeds := "Line1\nLine2\nLine3\n"
 	if got := NewStringObj(lineFeeds).Value(); got != lineFeeds {
 		t.Errorf("Value() = %q, want %q", got, lineFeeds)
+	}
+
+	// the last seven assertions of testGetString: white space around the digits
+	// and an odd number of them
+	for _, hex := range []string{
+		"7830", " 7830 ", "  7830  ", "783", " 783", "  783", "   783",
+	} {
+		parsed, err := ParseHexString(hex)
+		if err != nil {
+			t.Errorf("ParseHexString(%q): %v", hex, err)
+			continue
+		}
+		if got := parsed.Value(); got != "x0" {
+			t.Errorf("ParseHexString(%q).Value() = %q, want %q", hex, got, "x0")
+		}
 	}
 }
 
@@ -310,5 +326,32 @@ func TestStringObjBytesAreCopied(t *testing.T) {
 	out[0] = 'Y'
 	if got := s.Value(); got != "Type" {
 		t.Errorf("Value() = %q after mutating the returned slice, want %q", got, "Type")
+	}
+}
+
+// TestParseHexStringSkipsWhatCharacterIsWhitespaceSkips is the whitespace set
+// parseHex trims. Java asks Character.isWhitespace, which is true for U+0009 to
+// U+000D, U+001C to U+001F and U+0020 among the characters below U+0100 (read
+// out of Java 11), so a hex string may be padded with the four separator
+// controls U+001C to U+001F as well as with the usual blanks.
+func TestParseHexStringSkipsWhatCharacterIsWhitespaceSkips(t *testing.T) {
+	for _, c := range []byte{0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x1C, 0x1D, 0x1E, 0x1F, 0x20} {
+		pad := string([]byte{c})
+		for _, hex := range []string{pad + "4142", "4142" + pad, pad + "4142" + pad} {
+			parsed, err := ParseHexString(hex)
+			if err != nil {
+				t.Errorf("ParseHexString(%q): %v", hex, err)
+				continue
+			}
+			assertBytesEqual(t, []byte{0x41, 0x42}, parsed.Bytes())
+		}
+	}
+
+	// the controls and the spaces Character.isWhitespace does not know
+	for _, c := range []byte{0x00, 0x08, 0x0E, 0x1B, 0x7F, 0x85, 0xA0} {
+		hex := string([]byte{c}) + "4142"
+		if _, err := ParseHexString(hex); !errors.Is(err, ErrInvalidHexString) {
+			t.Errorf("ParseHexString(%q) error = %v, want ErrInvalidHexString", hex, err)
+		}
 	}
 }

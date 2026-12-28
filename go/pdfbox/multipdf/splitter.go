@@ -6,22 +6,25 @@ import (
 
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/cos"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel"
+	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/common"
+	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/documentinterchange/logicalstructure"
+	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/interactive/documentnavigation/destination"
+	"github.com/shinguakira/pdfbox-go/go/pdfio"
 )
 
 // Splitter splits a PDF document into many.
 //
 // Port of org.apache.pdfbox.multipdf.Splitter.
 //
-// Five of its private methods are not here, and split therefore does less than
-// Java's: fixDestinations, cloneStructureTree, cloneIDTree, cloneRoleMap,
-// cloneTreeElement, processResources and processAnnotations. Each of them
-// works on pdmodel/interactive and pdmodel/documentinterchange/logicalstructure
-// -- page destinations, link and widget annotations, the structure tree -- and
-// slice 8 brings that whole subtree. The pages themselves, their content and
-// their resources are split as Java splits them; what is left behind is the
-// structure tree, the outline destinations and the annotations. The three maps
-// those methods fill are kept, empty, so that the shape of the port matches.
-// See migration/STATUS.md.
+// Java's protected createNewDocument() may be overridden by a subclass, and
+// split() then calls the override. Go has no virtual dispatch, so the
+// unexported field createNewDocument stands in for such an override: nil means
+// CreateNewDocument. Only code in this package can set it, and the tests do.
+//
+// Java's get/setStreamCacheCreateFunction, and the function that
+// createNewDocument hands to `new PDDocument(...)`, are not here: the port's
+// PDDocument has no such parameter -- it is always memory-backed. The header of
+// pdfmergerutility.go says the same of PDFMergerUtility.
 type Splitter struct {
 	sourceDocument             *pdmodel.PDDocument
 	currentDestinationDocument *pdmodel.PDDocument
@@ -34,19 +37,33 @@ type Splitter struct {
 	pageDictMap map[*cos.Dictionary]*cos.Dictionary
 	// pageDictMaps is the list of these maps for all destination documents
 	pageDictMaps []map[*cos.Dictionary]*cos.Dictionary
+	// pageToDocNumMap maps old page => index of destination document
+	pageToDocNumMap map[*cos.Dictionary]int
 	// annotDictMap maps old annotation => new annotation for the current destination document
 	annotDictMap map[*cos.Dictionary]*cos.Dictionary
 	// annotDictMaps is the list of these maps for all destination documents
 	annotDictMaps []map[*cos.Dictionary]*cos.Dictionary
 	// structDictMap maps a source structure element to its clone
 	structDictMap map[*cos.Dictionary]*cos.Dictionary
-	// destToFix is the destinations whose page has still to be adjusted
-	destToFix []destinationToFix
+	// destToFixLists is the list, per destination document, of the link
+	// destinations whose page has still to be fixed
+	destToFixLists [][]destination.PageDestination
+	// srcParentTreeAsMap is the source document's /ParentTree as a map
+	srcParentTreeAsMap map[int]common.COSObjectable
+	// srcIDTreeAsMap is the source document's /IDTree as a map
+	srcIDTreeAsMap map[string]*logicalstructure.PDStructureElement
 	// idSet and roleSet are the /ID and /S values the cloned tree used
 	idSet   map[string]bool
 	roleSet map[*cos.Name]bool
 
 	currentPageNumber int
+
+	// createNewDocument is what createNewDocumentIfNecessary calls to make a
+	// destination document; nil means (*Splitter).CreateNewDocument. Java calls
+	// its protected createNewDocument(), which a subclass may override, and
+	// SplitterTest.testSplitClosesCreatedDocumentsOnFailure does. Go has no
+	// virtual dispatch, so a test in this package puts its own function here.
+	createNewDocument func() (*pdmodel.PDDocument, error)
 }
 
 // NewSplitter returns a splitter that splits at every page, which is Java's
@@ -60,64 +77,106 @@ func NewSplitter() *Splitter {
 }
 
 // Split splits the given document into many documents.
+//
+// This class is not thread-safe. Use one instance per thread, and do not access
+// the source document from other threads while it is being split.
+//
+// Java throws IllegalArgumentException if the end page is smaller than the
+// start page, which is unchecked, so the port panics. Java checks it here since
+// PDFBOX-6283, and not in setEndPage as it did before, so that it does not
+// depend on which of the two was set last.
+//
+// If splitting fails, the documents created so far are closed and none is
+// returned. Java does that in a finally block, which also runs for an unchecked
+// exception; the deferred function does the same for a panic. In that case you
+// should take care to close the source as well.
 func (s *Splitter) Split(document *pdmodel.PDDocument) ([]*pdmodel.PDDocument, error) {
+	if s.endPage < s.startPage {
+		panic("End page is smaller than startPage")
+	}
 	// reset the currentPageNumber for a case if the split method will be used several times
 	s.currentPageNumber = 0
+	s.currentDestinationDocument = nil
 	s.destinationDocuments = nil
 	s.sourceDocument = document
 	s.pageDictMaps = nil
+	s.pageToDocNumMap = map[*cos.Dictionary]int{}
 	s.annotDictMaps = nil
-	s.destToFix = nil
-	s.idSet = map[string]bool{}
-	s.roleSet = map[*cos.Name]bool{}
+	s.destToFixLists = nil
+	success := false
 
-	if err := s.processPages(); err != nil {
+	defer func() {
+		created := s.destinationDocuments
+		s.pageDictMaps = nil
+		s.pageDictMap = nil
+		s.pageToDocNumMap = nil
+		s.structDictMap = nil
+		s.annotDictMaps = nil
+		s.annotDictMap = nil
+		s.destToFixLists = nil
+		s.srcParentTreeAsMap = nil
+		s.srcIDTreeAsMap = nil
+		s.currentDestinationDocument = nil
+		s.destinationDocuments = nil
+		if !success {
+			// make sure to close even on uncaught exceptions
+			for _, createdDocument := range created {
+				pdfio.CloseQuietly(createdDocument)
+			}
+		}
+	}()
+
+	var err error
+	if s.srcParentTreeAsMap, err = s.getSrcParentTreeAsMap(); err != nil {
 		return nil, err
 	}
-
+	if s.srcIDTreeAsMap, err = s.getSrcIDTreeAsMap(); err != nil {
+		return nil, err
+	}
+	// Java walks the page tree's iterator, not its /Count: the iterator hands out
+	// a leaf only where its /Type is /Page, so a kid written without one is
+	// skipped and a document whose /Count counts it splits into fewer parts, or
+	// into none. Walking by index instead answered /Count many parts. See
+	// splituntyped_test.go.
+	for page := range s.sourceDocument.Pages().All {
+		if s.currentPageNumber+1 >= s.startPage && s.currentPageNumber+1 <= s.endPage {
+			if err := s.processPage(page); err != nil {
+				return nil, err
+			}
+		} else if s.currentPageNumber >= s.endPage {
+			break
+		}
+		s.currentPageNumber++
+	}
 	for i, destinationDocument := range s.destinationDocuments {
+		s.idSet = map[string]bool{}
+		s.roleSet = map[*cos.Name]bool{}
 		s.pageDictMap = s.pageDictMaps[i]
 		s.annotDictMap = s.annotDictMaps[i]
 		if err := s.cloneStructureTree(destinationDocument); err != nil {
 			return nil, err
 		}
-		s.fixDestinations(destinationDocument)
+		s.fixDestinations(i)
 	}
-
+	if err := s.fixNameDestinations(); err != nil {
+		return nil, err
+	}
+	if err := s.fixNameDestinations2(); err != nil {
+		return nil, err
+	}
+	success = true
 	return s.destinationDocuments, nil
-}
-
-// processPages walks the source pages and hands the ones in range to
-// processPage.
-// Java walks the page tree's iterator, not its /Count: the iterator hands out a
-// leaf only where its /Type is /Page, so a kid written without one is skipped
-// and a document whose /Count counts it splits into fewer parts, or into none.
-// Walking by index instead answered /Count many parts. See
-// splituntyped_test.go.
-func (s *Splitter) processPages() error {
-	var failed error
-	for page := range s.sourceDocument.Pages().All {
-		if s.currentPageNumber+1 >= s.startPage && s.currentPageNumber+1 <= s.endPage {
-			if err := s.processPage(page); err != nil {
-				failed = err
-				break
-			}
-			s.currentPageNumber++
-		} else {
-			if s.currentPageNumber > s.endPage {
-				break
-			}
-			s.currentPageNumber++
-		}
-	}
-	return failed
 }
 
 // createNewDocumentIfNecessary is a helper method for creating new documents at
 // the appropriate pages.
 func (s *Splitter) createNewDocumentIfNecessary() error {
 	if s.SplitAtPage(s.currentPageNumber) || s.currentDestinationDocument == nil {
-		document, err := s.CreateNewDocument()
+		create := s.createNewDocument
+		if create == nil {
+			create = s.CreateNewDocument
+		}
+		document, err := create()
 		if err != nil {
 			return err
 		}
@@ -127,6 +186,7 @@ func (s *Splitter) createNewDocumentIfNecessary() error {
 		s.pageDictMaps = append(s.pageDictMaps, s.pageDictMap)
 		s.annotDictMap = map[*cos.Dictionary]*cos.Dictionary{}
 		s.annotDictMaps = append(s.annotDictMaps, s.annotDictMap)
+		s.destToFixLists = append(s.destToFixLists, nil)
 	}
 	return nil
 }
@@ -205,6 +265,7 @@ func (s *Splitter) processPage(page *pdmodel.PDPage) error {
 	}
 
 	s.pageDictMap[page.Dictionary()] = imported.Dictionary()
+	s.pageToDocNumMap[page.Dictionary()] = len(s.destinationDocuments) - 1
 	return nil
 }
 
@@ -235,14 +296,11 @@ func (s *Splitter) SetStartPage(start int) {
 
 // SetEndPage sets the 1-based end page.
 //
-// Java throws IllegalArgumentException for an end page smaller than one or than
-// the start page.
+// Java throws IllegalArgumentException for an end page smaller than one. An end
+// page smaller than the start page is refused by Split, not here.
 func (s *Splitter) SetEndPage(end int) {
 	if end <= 0 {
 		panic("End page is smaller than one")
-	}
-	if end < s.startPage {
-		panic("End page is smaller than startPage")
 	}
 	s.endPage = end
 }

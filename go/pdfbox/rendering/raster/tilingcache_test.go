@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/shinguakira/pdfbox-go/go/awt/geom"
+	pdfbox "github.com/shinguakira/pdfbox-go/go/pdfbox"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/cos"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/common"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/graphics/pattern"
@@ -164,5 +165,111 @@ func TestADifferentDeviceScaleKeysDifferently(t *testing.T) {
 	second, _ := tilingKeyOf(atTwice, identity, true)
 	if first == second {
 		t.Error("the same pattern at two device scales keys the same")
+	}
+}
+
+// TestTheTilingStatisticIsEmptyBeforeAnyPaint is `getStatistic` while both
+// counts are zero: no pattern was asked for, so there is nothing to say.
+//
+// PDFBOX-6393, Apache 0099bdc10. The commit has no test in Java.
+func TestTheTilingStatisticIsEmptyBeforeAnyPaint(t *testing.T) {
+	i := NewImage(20, 20, rendering.RGB)
+	if got := i.TilingStatistic(); got != "" {
+		t.Errorf("TilingStatistic() = %q before any pattern was painted, want none", got)
+	}
+}
+
+// TestTheTilingStatisticCountsHits is `++hits`, where the factory finds the
+// paint it is asked for. The two counts are written out as `"hits: " + hits +
+// ", misses: " + misses`.
+func TestTheTilingStatisticCountsHits(t *testing.T) {
+	paint := aTilingPaint(t)
+	i := NewImage(20, 20, rendering.RGB)
+	key, ok := tilingKeyOf(paint, i.transform,
+		i.interpolation != rendering.NearestNeighbor)
+	if !ok {
+		t.Fatal("the paint has no key")
+	}
+	i.tiles = map[tilingKey]*textureContext{key: {}}
+
+	for fill := 0; fill < 2; fill++ {
+		if _, err := i.cachedTilingSource(paint); err != nil {
+			t.Fatalf("cachedTilingSource: %v", err)
+		}
+	}
+	if got, want := i.TilingStatistic(), "hits: 2, misses: 0"; got != want {
+		t.Errorf("TilingStatistic() = %q, want %q", got, want)
+	}
+}
+
+// TestAPageOfPatternsCountsItsHitsAndMisses is the statistic end to end.
+//
+// `patterns.pdf` paints four times: the coloured pattern P0 is filled and
+// stroked, and the uncoloured pattern P1 is filled in two colours. The factory's
+// key is the pattern matrix, the pattern's stream, the colour space and the
+// colour's components, so P0's stroke finds the paint its fill made, which is
+// the one hit, and the two colours of P1 are two entries: three paints had to be
+// made, which are the three misses.
+func TestAPageOfPatternsCountsItsHitsAndMisses(t *testing.T) {
+	document, err := pdfbox.LoadPDF("testdata/patterns.pdf")
+	if err != nil {
+		t.Fatalf("loading the page: %v", err)
+	}
+	defer document.Close()
+
+	renderer := rendering.NewPDFRenderer(document)
+	width, height, surfaceType, err := renderer.SurfaceSizeOfPage(0, 1, rendering.RGB)
+	if err != nil {
+		t.Fatalf("SurfaceSizeOfPage: %v", err)
+	}
+	backend := NewImage(width, height, surfaceType)
+	renderer.SetBackend(backend, false)
+	if err := renderer.RenderImageOfType(0, 1, rendering.RGB); err != nil {
+		t.Fatalf("rendering the page: %v", err)
+	}
+
+	if got, want := backend.TilingStatistic(), "hits: 1, misses: 3"; got != want {
+		t.Errorf("TilingStatistic() = %q, want %q", got, want)
+	}
+}
+
+// TestACopyOfTheImageCountsIntoTheSameStatistic: Create makes a copy that draws
+// to the same place and shares the tile cache, the way Java's is a field of the
+// one PageDrawer, so what the factory counted is shared with it too.
+func TestACopyOfTheImageCountsIntoTheSameStatistic(t *testing.T) {
+	paint := aTilingPaint(t)
+	i := NewImage(20, 20, rendering.RGB)
+	key, _ := tilingKeyOf(paint, i.transform,
+		i.interpolation != rendering.NearestNeighbor)
+	i.tiles = map[tilingKey]*textureContext{key: {}}
+
+	copied, isImage := i.Create().(*Image)
+	if !isImage {
+		t.Fatal("Create did not answer an Image")
+	}
+	if _, err := copied.cachedTilingSource(paint); err != nil {
+		t.Fatalf("cachedTilingSource: %v", err)
+	}
+	if got, want := i.TilingStatistic(), "hits: 1, misses: 0"; got != want {
+		t.Errorf("TilingStatistic() = %q after the copy was painted with, want %q", got, want)
+	}
+}
+
+// TestClearingTheTileCacheStartsTheStatisticOver: Java's factory belongs to one
+// PageDrawer, so its counts are the page's; emptying the cache is the nearest
+// this port has to dropping the factory, and the counts go with the tiles.
+func TestClearingTheTileCacheStartsTheStatisticOver(t *testing.T) {
+	paint := aTilingPaint(t)
+	i := NewImage(20, 20, rendering.RGB)
+	key, _ := tilingKeyOf(paint, i.transform,
+		i.interpolation != rendering.NearestNeighbor)
+	i.tiles = map[tilingKey]*textureContext{key: {}}
+	if _, err := i.cachedTilingSource(paint); err != nil {
+		t.Fatalf("cachedTilingSource: %v", err)
+	}
+
+	i.ClearTileCache()
+	if got := i.TilingStatistic(); got != "" {
+		t.Errorf("TilingStatistic() = %q after ClearTileCache, want none", got)
 	}
 }

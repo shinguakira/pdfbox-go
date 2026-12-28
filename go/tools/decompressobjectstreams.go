@@ -17,7 +17,7 @@ import (
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdfwriter/compress"
 )
 
-// DecompressObjectstreams is the `DecompressObjectstreams` command.
+// DecompressObjectstreams is the `decompress` command.
 //
 // It is one of the two commands that is **not** mixinStandardHelpOptions: it
 // declares -h/--help itself with usageHelp = true, and has no -V.
@@ -25,8 +25,9 @@ type DecompressObjectstreams struct {
 	streams
 	mixinUsageHelpOption
 
-	infile  string
-	outfile string
+	password string
+	infile   string
+	outfile  string
 }
 
 var _ Command = (*DecompressObjectstreams)(nil)
@@ -34,17 +35,18 @@ var _ Command = (*DecompressObjectstreams)(nil)
 // NewDecompressObjectstreams returns the command.
 func NewDecompressObjectstreams() *DecompressObjectstreams { return &DecompressObjectstreams{} }
 
-// Name is @Command(name = "DecompressObjectstreams"), which keeps its capitals
-// where every other command is lower case.
-func (d *DecompressObjectstreams) Name() string { return "DecompressObjectstreams" }
+// Name is @Command(name = "decompress").
+func (d *DecompressObjectstreams) Name() string { return "decompress" }
 
 // Header is @Command(header = ...).
 func (d *DecompressObjectstreams) Header() string {
 	return "Decompresses object streams in a PDF file."
 }
 
-// Flags declares -i/--input and -o/--output.
+// Flags declares -password, -i/--input and -o/--output.
 func (d *DecompressObjectstreams) Flags(set *flag.FlagSet) {
+	set.StringVar(&d.password, "password", "",
+		"the password to decrypt the document, has to be the owner password if the document is encrypted.")
 	set.StringVar(&d.infile, "i", "", "the PDF file to decompress")
 	set.StringVar(&d.infile, "input", "", "the PDF file to decompress")
 	set.StringVar(&d.outfile, "o", "",
@@ -60,11 +62,21 @@ func (d *DecompressObjectstreams) validate(set *flag.FlagSet) error {
 
 // Call loads the document and saves it uncompressed.
 func (d *DecompressObjectstreams) Call() int {
-	doc, err := pdfbox.LoadPDF(d.infile)
+	doc, err := pdfbox.LoadPDFWithPassword(d.infile, d.password)
 	if err != nil {
 		return d.reportIOError(err)
 	}
 	defer doc.Close()
+
+	owner, err := isOwner(doc)
+	if err != nil {
+		return d.reportIOError(err)
+	}
+	if !owner {
+		d.printlnErr("Error: You are only allowed to decompress an encrypted document with the owner password.")
+		return 1
+	}
+	doc.SetAllSecurityToBeRemoved(true)
 
 	// overwrite inputfile if no outputfile was specified
 	if d.outfile == "" {

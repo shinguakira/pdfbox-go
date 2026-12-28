@@ -76,6 +76,11 @@ func (a *PDStandardAttributeObject) SetString(name string, value string) {
 // nil inside a []string and the hole is the empty string; the port used to
 // leave such an entry out, which made the list shorter than the array, and
 // follows the Java's length now.
+//
+// COSArray.getString looks at an entry as it stands and does not follow a
+// reference, so an entry written as an indirect object that holds a string is
+// a hole as well. Only the warning dereferences, through getObject, to say what
+// the entry is.
 func (a *PDStandardAttributeObject) GetArrayOfString(name string) []string {
 	v := a.Dictionary().GetDictionaryObject(cos.GetPDFName(name))
 	array, isArray := v.(*cos.Array)
@@ -84,7 +89,7 @@ func (a *PDStandardAttributeObject) GetArrayOfString(name string) []string {
 	}
 	strings := make([]string, array.Size())
 	for i := 0; i < array.Size(); i++ {
-		value, isString := array.GetObject(i).(*cos.StringObj)
+		value, isString := array.Get(i).(*cos.StringObj)
 		if !isString {
 			slog.Warn("taggedpdf: element should be a string",
 				"index", i, "value", array.GetObject(i))

@@ -44,11 +44,16 @@ func NewPageExtractorOfRange(sourceDocument *pdmodel.PDDocument, startPage, endP
 // with page 1. If startPage is greater than endPage or greater than the number
 // of pages in the source document, a blank document will be returned.
 func (e *PageExtractor) Extract() (*pdmodel.PDDocument, error) {
-	// Java guards only the first half of the sentence above, so a start page
-	// past the last one reaches SetEndPage with the clamped end below it and
-	// throws IllegalArgumentException instead of answering the blank document.
-	// See migration/JAVA-BUGS.md 34.
-	if e.endPage-e.startPage+1 <= 0 || e.startPage > e.sourceDocument.NumberOfPages() {
+	// Java guards both halves of the sentence above since PDFBOX-6321. It
+	// guarded only the first, so a start page past the last one left the clamped
+	// end below the start, and the splitter threw IllegalArgumentException
+	// instead of answering the blank document.
+	//
+	// Java counts in int, so the sum is narrowed to 32 bits here as well. An end
+	// page of Integer.MAX_VALUE with a start page of 0 wraps to a negative number
+	// and answers the blank document for a range that holds the whole source.
+	// That looks wrong, and it is carried as it is.
+	if int32(e.endPage)-int32(e.startPage)+1 <= 0 || e.startPage > e.sourceDocument.NumberOfPages() {
 		return pdmodel.NewPDDocument(), nil
 	}
 	splitter := NewSplitter()

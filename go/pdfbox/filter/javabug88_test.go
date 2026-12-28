@@ -15,11 +15,13 @@ import (
 
 // TestZeroTIFFRowLengthIsRefused is the defect.
 //
-// PDFBox gives no answer for /DecodeParms << /Predictor 2 /Columns 0 >> over
-// three bytes -- it was still going round the loop after five seconds -- so
-// there is no Java value to copy. The port answers errZeroRowLength instead.
-// The same parameters over an empty stream PDFBox does answer, with nothing,
-// and so does the port; that case is in TestPredictorAnswersWhatPDFBoxAnswers.
+// PDFBox gave no answer for /DecodeParms << /Predictor 2 /Columns 0 >> over
+// three bytes -- it was still going round the loop after five seconds. Since
+// PDFBOX-6304 (Apache e7951e2d2) PredictorOutputStream's constructor refuses a
+// row length that is not positive with an IOException, "Calculated row length
+// is not positive: 0", before it reads a byte, and the port answers
+// errNonPositiveRowLength. The same is so over an empty stream and for a PNG
+// predictor; those cases are in TestPredictorAnswersWhatPDFBoxAnswers.
 func TestZeroTIFFRowLengthIsRefused(t *testing.T) {
 	var encoded bytes.Buffer
 	if err := (Flate{}).Encode(&encoded, bytes.NewReader([]byte{1, 2, 3}), cos.NewDictionary()); err != nil {
@@ -41,10 +43,10 @@ func TestZeroTIFFRowLengthIsRefused(t *testing.T) {
 
 	select {
 	case err := <-done:
-		if !errors.Is(err, errZeroRowLength) {
-			t.Fatalf("err = %v, want %v", err, errZeroRowLength)
+		if !errors.Is(err, errNonPositiveRowLength) {
+			t.Fatalf("err = %v, want %v", err, errNonPositiveRowLength)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("decoding did not finish: the port goes round the loop PDFBox does")
+		t.Fatal("decoding did not finish: the port goes round the loop PDFBox did")
 	}
 }

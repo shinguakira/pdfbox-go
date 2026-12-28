@@ -19,7 +19,7 @@ import (
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/graphics/image"
 )
 
-// ImageToPDF is the `imagetopdf` command.
+// ImageToPDF is the `fromimage` command.
 type ImageToPDF struct {
 	streams
 	mixinStandardHelpOptions
@@ -41,8 +41,8 @@ func NewImageToPDF() *ImageToPDF {
 	return &ImageToPDF{mediaBox: common.Letter, pageSize: "Letter"}
 }
 
-// Name is @Command(name = "imagetopdf").
-func (i *ImageToPDF) Name() string { return "imagetopdf" }
+// Name is @Command(name = "fromimage").
+func (i *ImageToPDF) Name() string { return "fromimage" }
 
 // Header is @Command(header = ...).
 func (i *ImageToPDF) Header() string { return "Creates a PDF document from images" }

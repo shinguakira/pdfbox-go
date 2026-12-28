@@ -2,10 +2,13 @@ package tools_test
 
 // The four FDF commands and ExtractXMP.
 //
-// **None has a Java test.** A2 asks for a decision either way, and these are
-// worth one for a reason the others were not: two of the four differ from their
-// twin in a way that is a defect rather than a design, and a test is what keeps
-// the port carrying the difference rather than quietly tidying it away.
+// **None has a Java test of its own.** A2 asks for a decision either way, and
+// these are worth one for a reason the others were not: two of the four differ
+// from their twin in a way that is a defect rather than a design, and a test is
+// what keeps the port carrying the difference rather than quietly tidying it
+// away. The one thing the Java does test is the permission checks of the FDF
+// commands, in EncryptedDocumentTest.testFormData, which is
+// encrypteddocument_test.go.
 
 import (
 	"os"
@@ -15,12 +18,14 @@ import (
 
 	pdfbox "github.com/shinguakira/pdfbox-go/go/pdfbox"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel"
+	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/encryption"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/fdf"
+	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/interactive/form"
 	"github.com/shinguakira/pdfbox-go/go/tools"
 )
 
-// aFormDocument writes a document with an AcroForm and one text field, and
-// answers its path.
+// aFormDocument answers the path of a checked-in document with an AcroForm, and
+// skips the test where the repository has none.
 func aFormDocument(t *testing.T) string {
 	t.Helper()
 	const fixture = "../../pdfbox/src/test/resources/org/apache/pdfbox/pdmodel/interactive/form/"
@@ -89,13 +94,14 @@ func TestImportFDFOnADocumentWithNoFormSavesItUnchanged(t *testing.T) {
 	document.Close()
 }
 
-// TestImportXFDFOnADocumentWithNoFormSavesItUnchanged is JAVA-BUGS 76: Java's
-// twin has the null check and this one does not, so the same input raises
-// NullPointerException past the catch(IOException) around it and the command
-// dies with a stack trace instead of the message every other failure gets.
-// Importing into a document with no form is an ordinary mistake, and the two
-// commands answer it the same way.
-func TestImportXFDFOnADocumentWithNoFormSavesItUnchanged(t *testing.T) {
+// TestImportXFDFRefusesADocumentWithNoForm is the branch entry 76 is about, as
+// the Java answers it since PDFBOX-6321 (12eead10a): importFDF prints the
+// message and ends the process with 1, before anything is saved. It
+// dereferenced the form with no null check before, so the same input raised
+// NullPointerException past the catch(IOException) around it. ImportFDF returns
+// from the same place and saves the document unchanged, which the case above
+// pins; the two differ in the Java, and the port carries the difference.
+func TestImportXFDFRefusesADocumentWithNoForm(t *testing.T) {
 	dir := t.TempDir()
 	data := filepath.Join(dir, "empty.xfdf")
 	if err := os.WriteFile(data, []byte(
@@ -105,16 +111,129 @@ func TestImportXFDFOnADocumentWithNoFormSavesItUnchanged(t *testing.T) {
 	}
 	out := filepath.Join(dir, "out.pdf")
 
-	code, _, stderr := runCommand(tools.NewImportXFDF(),
+	code, stdout, stderr := runCommand(tools.NewImportXFDF(),
 		"-i", testFile2, "--data", data, "-o", out)
-	if code != 0 {
-		t.Fatalf("exited %d (%s), want 0 -- the same as importfdf", code, stderr)
+	if code != 1 {
+		t.Errorf("exited %d (%s), want 1", code, stderr)
 	}
+	if want := "Error: This PDF does not contain a form."; !strings.Contains(stderr, want) {
+		t.Errorf("stderr is %q, want %q", stderr, want)
+	}
+	if stdout != "" {
+		t.Errorf("the error went to stdout as %q", stdout)
+	}
+	if fileExists(out) {
+		t.Error("the output was written; Java ends the process before it saves")
+	}
+
+	// With no -o the Java would save over the input, and does not get there.
+	input := filepath.Join(dir, "input.pdf")
+	original, err := os.ReadFile(testFile2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(input, original, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runCommand(tools.NewImportXFDF(),
+		"-i", input, "--data", data); code != 1 {
+		t.Errorf("without -o it exited %d (%s), want 1", code, stderr)
+	}
+	after, err := os.ReadFile(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(original) {
+		t.Error("the input was rewritten; Java ends the process before it saves")
+	}
+}
+
+// TestImportFDFLeavesNeedAppearancesAlone is PDFBOX-6376. ImportFDF.importFDF
+// set /NeedAppearances (`//TODO this can be removed when we create appearance
+// streams`), then refreshed the appearances instead (0e2028485), then did
+// neither (800d7aabf), which is what it does now. AcroFormsBasicFields.pdf does
+// not have the flag, so what is asked is that the import does not add it.
+func TestImportFDFLeavesNeedAppearancesAlone(t *testing.T) {
+	dir := t.TempDir()
+	fixture := aFormDocument(t)
+	values := filepath.Join(dir, "values.fdf")
+	if code, _, stderr := runCommand(tools.NewExportFDF(),
+		"-i", fixture, "-o", values); code != 0 {
+		t.Fatalf("export exited %d (%s), want 0", code, stderr)
+	}
+	out := filepath.Join(dir, "out.pdf")
+	if code, _, stderr := runCommand(tools.NewImportFDF(),
+		"-i", fixture, "--data", values, "-o", out); code != 0 {
+		t.Fatalf("import exited %d (%s), want 0", code, stderr)
+	}
+
 	document, err := pdfbox.LoadPDF(out)
 	if err != nil {
 		t.Fatalf("the output is not a PDF: %v", err)
 	}
-	document.Close()
+	defer document.Close()
+	acroForm := form.AcroFormOfCatalog(document.DocumentCatalog())
+	if acroForm == nil {
+		t.Fatal("the output has no form")
+	}
+	if acroForm.NeedAppearances() {
+		t.Error("the import set /NeedAppearances")
+	}
+}
+
+// TestXFDFCommandsCheckThePermissions is the permission checks of
+// EncryptedDocumentTest.testFormData on the two XFDF commands, which the Java
+// repeats in their own classes and its test does not reach.
+func TestXFDFCommandsCheckThePermissions(t *testing.T) {
+	dir := t.TempDir()
+	data := filepath.Join(dir, "empty.xfdf")
+	if err := os.WriteFile(data, []byte(
+		`<?xml version="1.0" encoding="UTF-8"?>`+"\n"+
+			`<xfdf xmlns="http://ns.adobe.com/xfdf/"><fields/></xfdf>`), 0o666); err != nil {
+		t.Fatal(err)
+	}
+
+	noFillIn := encryption.NewAccessPermission()
+	noFillIn.SetCanFillInForm(false)
+	restricted := createEncrypted(t, dir, "restricted.pdf", noFillIn, "")
+	out := filepath.Join(dir, "out.pdf")
+	code, _, stderr := runCommand(tools.NewImportXFDF(), "-i", restricted, "--data", data,
+		"-o", out, "-password", encryptedUser)
+	if code != 1 {
+		t.Errorf("import exited %d (%s), want 1", code, stderr)
+	}
+	if want := "You do not have permission to fill in the form"; !strings.Contains(stderr, want) {
+		t.Errorf("stderr is %q, want %q", stderr, want)
+	}
+	if fileExists(out) {
+		t.Error("the import wrote the output")
+	}
+
+	noExtraction := encryption.NewAccessPermission()
+	noExtraction.SetCanExtractContent(false)
+	in := createEncrypted(t, dir, "in.pdf", noExtraction, "")
+	exported := filepath.Join(dir, "out.xfdf")
+	code, _, stderr = runCommand(tools.NewExportXFDF(), "-i", in, "-o", exported,
+		"-password", encryptedUser)
+	if code != 1 {
+		t.Errorf("export exited %d (%s), want 1", code, stderr)
+	}
+	if want := "You do not have permission to export the form data"; !strings.Contains(stderr, want) {
+		t.Errorf("stderr is %q, want %q", stderr, want)
+	}
+	if fileExists(exported) {
+		t.Error("the export wrote the output")
+	}
+
+	// the owner password is checked when it is given
+	code, _, stderr = runCommand(tools.NewImportXFDF(), "-i", in, "--data", data,
+		"-o", out, "-password", encryptedUser, "-ownerPassword", encryptedUser)
+	if code != 1 {
+		t.Errorf("import with a wrong owner password exited %d (%s), want 1", code, stderr)
+	}
+	if want := "Error: The owner password is not correct."; !strings.Contains(stderr, want) {
+		t.Errorf("stderr is %q, want %q", stderr, want)
+	}
 }
 
 // writeEmptyFDF writes the smallest FDF document that loads.
@@ -196,5 +315,3 @@ func TestExtractXMPWritesTheMetadata(t *testing.T) {
 			len(stdout), len(data))
 	}
 }
-
-var _ = aFormDocument
