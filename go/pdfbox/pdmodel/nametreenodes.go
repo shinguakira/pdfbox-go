@@ -149,7 +149,7 @@ func NewPDJavascriptNameTreeNodeOf(dic *cos.Dictionary) *PDJavascriptNameTreeNod
 //
 // Java casts what PDActionFactory answers to PDActionJavaScript without
 // checking, so a /JavaScript name tree holding an action of another /S throws
-// ClassCastException; the port's type assertion panics, which is that cast.
+// ClassCastException; the port panics, naming the type found.
 func (n *PDJavascriptNameTreeNode) ConvertCOSToPD(
 	base cos.Base) (*action.PDActionJavaScript, error) {
 	dict, isDictionary := base.(*cos.Dictionary)
@@ -157,7 +157,13 @@ func (n *PDJavascriptNameTreeNode) ConvertCOSToPD(
 		return nil, fmt.Errorf(
 			"Error creating Javascript object, expected a COSDictionary and not %v", base)
 	}
-	return action.CreateAction(dict).(*action.PDActionJavaScript), nil
+	created := action.CreateAction(dict)
+	javaScript, isJavaScript := created.(*action.PDActionJavaScript)
+	if !isJavaScript {
+		panic(fmt.Sprintf("pdmodel: a /JavaScript name tree holds a %T, not a *action.PDActionJavaScript",
+			created))
+	}
+	return javaScript, nil
 }
 
 // CreateChildNode returns a node over the given dictionary.

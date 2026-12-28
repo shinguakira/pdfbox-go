@@ -384,8 +384,13 @@ func (t *PDPageTree) insert(newPage, neighbour *PDPage, offset int) {
 	found := false
 	for i := 0; i < kids.Size(); i++ {
 		// Java casts here, so a kid that is not a dictionary ends the walk with
-		// a ClassCastException rather than being stepped over.
-		pageDict := kids.GetObject(i).(*cos.Dictionary)
+		// a ClassCastException rather than being stepped over; the port panics,
+		// naming the type found.
+		kid := kids.GetObject(i)
+		pageDict, isDictionary := kid.(*cos.Dictionary)
+		if !isDictionary {
+			panic(fmt.Sprintf("pdmodel: a kid of the page tree is a %T, not a dictionary", kid))
+		}
 		if pageDict == neighbour.Dictionary() {
 			kids.AddAt(i+offset, newPage.Dictionary())
 			newPage.Dictionary().SetItem(cos.Parent, parentDict)
