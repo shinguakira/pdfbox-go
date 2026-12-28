@@ -5,6 +5,8 @@
 package action
 
 import (
+	"fmt"
+
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/cos"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/common"
 )
@@ -137,12 +139,17 @@ func (a *PDAction) Next() *common.COSArrayList[Action] {
 	return nil
 }
 
-// mustDictionary is Java's unchecked `(COSDictionary) base` cast.
+// mustDictionary is Java's unchecked `(COSDictionary) base` cast, which throws
+// ClassCastException for anything that is not a dictionary; the port panics with
+// the type it found.
 func mustDictionary(base cos.Base) *cos.Dictionary {
-	if stream, ok := base.(*cos.Stream); ok {
-		return &stream.Dictionary
+	switch value := base.(type) {
+	case *cos.Stream:
+		return &value.Dictionary
+	case *cos.Dictionary:
+		return value
 	}
-	return base.(*cos.Dictionary)
+	panic(fmt.Sprintf("action: %T is not a dictionary", base))
 }
 
 // SetNext sets the actions performed after this one.
