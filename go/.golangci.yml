@@ -14,14 +14,14 @@
 # Run it with golangci-lint, or run the linter on its own, which needs no
 # configuration and no golangci-lint:
 #
-#   go run github.com/gostaticanalysis/forcetypeassert/cmd/forcetypeassert@v0.2.0 ./...
+#   go run github.com/gostaticanalysis/forcetypeassert/cmd/forcetypeassert@v0.2.0 -test=false ./...
 
 version: "2"
 
 run:
   # A bare assertion in a test is a test failure, loudly, at the line that made
-  # it; there is no caller to mislead and nothing to recover. The 106 findings
-  # in _test.go files are left alone deliberately.
+  # it; there is no caller to mislead and nothing to recover. The findings in
+  # _test.go files, 106 when this branch began, are left alone deliberately.
   tests: false
 
 linters:

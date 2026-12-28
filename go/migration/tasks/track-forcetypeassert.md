@@ -22,10 +22,13 @@ catches it:
   recover re-panicked and a malformed function took the page rather than the
   shading. That was five casts in `bitshift`, `if` and `ifelse`, found in the
   review of pull request #44 and fixed on `update/sync-original-update`.
-- Four other `recover` boundaries in the library stand for a Java `catch` in the
-  same way: `contentstream/operator/state` (`Concatenate`, PDFBOX-6255),
-  `pdmodel/font/pdfont.go`, `pdmodel/fixup/processor` and
-  `fontbox/type1/type1parser.go`.
+- Four other `recover` boundaries in the library stand for a Java `catch`, but
+  not for one that names `ClassCastException`: `contentstream/operator/state`
+  (`Concatenate`, PDFBOX-6255: `IllegalArgumentException`),
+  `pdmodel/font/pdfont.go` (`IllegalArgumentException` and
+  `UnsupportedOperationException`, round `getStringWidth(" ")`),
+  `pdmodel/fixup/processor` (`IOException` and `IllegalArgumentException`) and
+  `fontbox/type1/type1parser.go` (`NumberFormatException`).
 
 So the class matters, and nothing in the repository's gate was looking for it:
 `gofmt`, `go vet` and `go test` do not check it, and
@@ -74,10 +77,14 @@ if !isObject {
 
 Three rules, in order:
 
-1. **Inside a `recover` boundary that stands for a Java `catch`** --- the five
-   packages named above --- the panic wraps the boundary's own sentinel, as
-   `type4.ErrWrongType` does, so the recover can tell it from a defect of the
-   port.
+1. **Where the Java `catch` around the cast names `ClassCastException`** --- the
+   `type4` boundary only, since PDFBOX-6320 --- the panic wraps the boundary's
+   own sentinel, `type4.ErrWrongType`, so the recover can tell it from a defect
+   of the port. In the other four boundary packages the Java `catch` names a
+   different exception, so a failed cast there gets no sentinel and falls under
+   rule 2. `Concatenate` is the case in point: its recover takes only
+   `util.ErrIllegalMatrixValues`, which stands for its
+   `IllegalArgumentException`, and a failed cast is not that.
 2. **Everywhere else** the panic is the port's existing convention for an
    unchecked Java throw: it panics, with a message naming the type it did not
    get. Java's `ClassCastException` is unchecked and uncaught on these paths,
@@ -91,9 +98,13 @@ Three rules, in order:
 - **NEVER change the Java**, and nothing on this branch needs to: the defect is
   Go-only. Java cannot have it, because `catch (ClassCastException)` takes every
   failed cast.
-- **Behaviour stays.** A document that panicked before this branch panics after
-  it, unless it reaches one of the five boundaries, where it becomes the error
-  the Java's `catch` already produced. Any other change is a bug in this branch.
+- **Behaviour stays.** A fix changes the message a failed cast panics with and
+  nothing else: a document that panicked before this branch panics after it,
+  and a `recover` that took the panic before takes it after. The one exception
+  is `type4`, where the Java `catch` names `ClassCastException`, so a failed
+  cast there becomes `type4.ErrWrongType`; its five casts were fixed on
+  `update/sync-original-update`, before this branch. Any other change is a bug
+  in this branch.
 - **One package, one commit**, after the lint commit, so that any one can be
   reverted alone.
 - **The suite runs per commit**: `go build ./...`, `gofmt -l .`, `go vet ./...`,
@@ -107,9 +118,9 @@ Three rules, in order:
 - **B** — the packages, biggest first, one commit each.
 - **C** — the linter clean over `./...`, the suite clean, and
   `TestEveryTypeAssertionIsChecked` either generalised to every boundary package
-  or dropped in favour of the linter.
-- **D** — adversarial review: for each boundary package, a test that the failure
-  arrives as the boundary's error rather than as a panic.
+  that rule 1 names or dropped in favour of the linter.
+- **D** — adversarial review: for each boundary package that rule 1 names, a
+  test that the failure arrives as the boundary's error rather than as a panic.
 - **E** — user feedback.
 
 ## What this branch does not do

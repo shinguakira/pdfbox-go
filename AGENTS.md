@@ -206,7 +206,7 @@ a type assertion whose failure is not handled, which panics with
 `recover` boundaries can read:
 
 ```
-cd go && go run github.com/gostaticanalysis/forcetypeassert/cmd/forcetypeassert@v0.2.0 ./...
+cd go && go run github.com/gostaticanalysis/forcetypeassert/cmd/forcetypeassert@v0.2.0 -test=false ./...
 ```
 
 `go/.golangci.yml` carries the same linter for golangci-lint, and leaves
