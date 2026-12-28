@@ -20,6 +20,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.EnumSet;
@@ -78,16 +79,24 @@ public class RandomAccessReadMemoryMappedFile implements RandomAccessRead
      */
     public RandomAccessReadMemoryMappedFile(Path path) throws IOException
     {
-        fileChannel = FileChannel.open(path, EnumSet.of(StandardOpenOption.READ));
-        size = fileChannel.size();
+        size = Files.size(path);
         // TODO only ints are allowed -> implement paging
         if (size > Integer.MAX_VALUE)
         {
             throw new IOException(getClass().getName() + " doesn't yet support files bigger than "
                     + Integer.MAX_VALUE);
         }
+        fileChannel = FileChannel.open(path, EnumSet.of(StandardOpenOption.READ));
         // map the whole file to memory
-        mappedByteBuffer = fileChannel.map(FileChannel.MapMode.READ_ONLY, 0, size);
+        try
+        {
+            mappedByteBuffer = fileChannel.map(FileChannel.MapMode.READ_ONLY, 0, size);
+        }
+        catch (IOException ex)
+        {
+            IOUtils.closeQuietly(fileChannel);
+            throw ex;
+        }
         unmapper = IOUtils::unmap;
     }
 
@@ -220,8 +229,9 @@ public class RandomAccessReadMemoryMappedFile implements RandomAccessRead
     }
 
     @Override
-    public RandomAccessReadView createView(long startPosition, long streamLength)
+    public RandomAccessReadView createView(long startPosition, long streamLength) throws IOException
     {
+        checkClosed();
         return new RandomAccessReadView(new RandomAccessReadMemoryMappedFile(this), startPosition,
                 streamLength, true);
     }

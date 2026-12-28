@@ -2,13 +2,13 @@ package multipdf_test
 
 // What Splitter makes of a page tree whose /Count and whose iterator disagree.
 //
-// Java's processPages iterates `sourceDocument.getPages()`, and PDPageTree's
-// iterator enqueues a leaf only where its /Type is /Page: a kid with no /Type at
-// all is skipped with "Page skipped due to an invalid or missing type". So a tree
-// whose /Count says three and whose three kids have no /Type splits into nothing
-// at all, while getNumberOfPages still answers three and getPage(0) still
-// answers a page. The port walked the pages by index, so it split the same
-// document into three.
+// Java's split() iterates `sourceDocument.getPages()` (it was processPages until
+// PDFBOX-6283 inlined it), and PDPageTree's iterator enqueues a leaf only where
+// its /Type is /Page: a kid with no /Type at all is skipped with "Page skipped
+// due to an invalid or missing type". So a tree whose /Count says three and
+// whose three kids have no /Type splits into nothing at all, while
+// getNumberOfPages still answers three and getPage(0) still answers a page. The
+// port walked the pages by index, so it split the same document into three.
 //
 // Found by the corpus comparison of the write paths:
 // itext-dotnet's PdfReaderTest/PagesDocument.pdf is written that way -- three

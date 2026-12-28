@@ -612,16 +612,12 @@ func (s *XMPSchema) UnqualifiedSequenceDateValueList(seqName string) []time.Time
 	retval := []time.Time{}
 	for _, child := range seq.Container().AllProperties() {
 		if date, isDate := child.(*xmptype.DateType); isDate {
-			// Java adds getValue(), so an element holding no date puts a null
-			// in the list its javadoc says is a list of Calendar, and the
-			// caller that walks it raises NullPointerException somewhere else
-			// entirely. An element with no date has no date to add. See
-			// migration/JAVA-BUGS.md 61.
-			value, hasValue := date.DateValue()
-			if !hasValue {
-				continue
+			// Java adds the date only if there is one since PDFBOX-6321. It added
+			// getValue() as it stood, so an element holding no date put a null in
+			// the list its javadoc says is a list of Calendar.
+			if value, hasValue := date.DateValue(); hasValue {
+				retval = append(retval, value)
 			}
-			retval = append(retval, value)
 		}
 	}
 	return retval
@@ -822,33 +818,34 @@ func (s *XMPSchema) Merge(xmpSchema *XMPSchema) error {
 // mergeComplexProperty appends to the array every new value it does not
 // already hold.
 //
-// Java returns true from the first duplicate and merge takes that as a reason
-// to stop, dropping the rest of the array, every later array and every later
-// property. A value that is already there is skipped here and the merge goes
-// on. See migration/JAVA-BUGS.md 53.
+// A value that is already there is skipped and the merge goes on, as in Java
+// since PDFBOX-6378. It returned true from the first duplicate, and merge took
+// that as a reason to stop, dropping the rest of the array, every later array
+// and every later property.
 //
 // Java casts each element to TextType without checking, so an array holding
 // anything else raises ClassCastException; the port skips such an element. See
-// migration/STATUS.md.
+// migration/STATUS.md. A type derived from TextType, such as the ProperName the
+// parser builds for dc:creator, is a TextType in Java and is TextValued here, so
+// it is merged and is added as the type it is.
 func mergeComplexProperty(newValues []xmptype.AbstractField,
 	arrayProperty *xmptype.ArrayProperty) {
 	for _, newValue := range newValues {
-		tmpNewValue, isText := newValue.(*xmptype.TextType)
+		tmpNewValue, isText := newValue.(xmptype.TextValued)
 		if !isText {
 			continue
 		}
 		held := false
 		for _, abstractField := range arrayProperty.Container().AllProperties() {
-			tmpOldValue, isText := abstractField.(*xmptype.TextType)
-			if isText && tmpOldValue.StringValue() == tmpNewValue.StringValue() {
+			tmpOldValue, isText := abstractField.(xmptype.TextValued)
+			if isText && tmpOldValue.TextValue().StringValue() == tmpNewValue.TextValue().StringValue() {
 				held = true
 				break
 			}
 		}
-		if held {
-			continue
+		if !held {
+			arrayProperty.Container().AddProperty(newValue)
 		}
-		arrayProperty.Container().AddProperty(tmpNewValue)
 	}
 }
 

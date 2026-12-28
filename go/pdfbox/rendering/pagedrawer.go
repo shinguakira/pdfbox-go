@@ -22,6 +22,7 @@ package rendering
 // maps an image's pixels.
 
 import (
+	"context"
 	"fmt"
 	goimagecolor "image/color"
 	"log/slog"
@@ -192,6 +193,14 @@ func (d *PageDrawer) DrawPage(backend Backend, pageSize *common.PDRectangle) err
 	}
 
 	d.backend = nil
+
+	if slog.Default().Enabled(context.Background(), slog.LevelDebug) {
+		if provider, hasStatistic := backend.(TilingStatisticProvider); hasStatistic {
+			if statistic := provider.TilingStatistic(); statistic != "" {
+				slog.Debug("rendering: TilingPaintFactory statistic", "statistic", statistic)
+			}
+		}
+	}
 	return nil
 }
 
@@ -217,12 +226,10 @@ func (d *PageDrawer) DrawTilingPattern(backend Backend, tilingPattern *pattern.P
 	savedFlipTG := d.flipTG
 	d.flipTG = true
 
-	// Java's six restores are plain statements rather than a finally, so an
-	// IOException out of processTilingPattern leaves the drawer pointed at the
-	// tile's graphics with the tile's line path -- and the drawer is a field of
-	// the renderer, so the rest of the page is then drawn onto the tile. The
-	// three siblings that swap the same fields all use a finally. See
-	// migration/JAVA-BUGS.md 49.
+	d.setRenderingHints()
+	// Java restores the six fields in a finally since PDFBOX-6321, which is the
+	// defer here. They were plain statements before, so an IOException out of
+	// processTilingPattern left the drawer pointed at the tile's graphics.
 	defer func() {
 		d.flipTG = savedFlipTG
 		d.backend = savedBackend
@@ -231,8 +238,6 @@ func (d *PageDrawer) DrawTilingPattern(backend Backend, tilingPattern *pattern.P
 		d.initialClip = savedInitialClip
 		d.clipWindingRule = savedClipWindingRule
 	}()
-
-	d.setRenderingHints()
 	return d.ProcessTilingPatternMatrix(tilingPattern, c, colorSpace, patternMatrix)
 }
 
@@ -1257,12 +1262,12 @@ func (d *PageDrawer) ShowAnnotation(a annotation.PDAnnotation) error {
 		rotated.Rotate(float64(d.CurrentPage().Rotation()) * math.Pi / 180)
 		rotated.Translate(float64(-rect.LowerLeftX()), float64(-rect.UpperRightY()))
 		d.backend.SetTransform(rotated)
-		// Java's two restores are plain statements rather than a finally, so an
-		// IOException out of the annotation leaves the page's backend holding
-		// this annotation's rotation for every annotation after it -- and
-		// leaves the document holding the appearance constructed above in place
-		// of the one the file carried, which outlives the render. See
-		// migration/JAVA-BUGS.md 50.
+		// Java restores the two in a finally since PDFBOX-6321, which is the
+		// defer here. They were plain statements before, so an IOException out
+		// of the annotation left the page's backend holding this annotation's
+		// rotation for every annotation after it -- and left the document
+		// holding the appearance constructed above in place of the one the file
+		// carried, which outlives the render.
 		defer func() {
 			d.backend.SetTransform(savedTransform)
 			a.SetAppearance(appearance) // restore

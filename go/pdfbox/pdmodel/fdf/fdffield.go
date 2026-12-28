@@ -125,7 +125,7 @@ func (f *FDFField) Kids() *common.COSArrayList[*FDFField] {
 	if kids != nil {
 		actuals := make([]*FDFField, 0, kids.Size())
 		for i := 0; i < kids.Size(); i++ {
-			actuals = append(actuals, NewFDFFieldOf(kids.GetObject(i).(*cos.Dictionary)))
+			actuals = append(actuals, NewFDFFieldOf(dictionaryAt(kids, i)))
 		}
 		return common.NewCOSArrayListOf(actuals, kids)
 	}
@@ -154,7 +154,7 @@ func (f *FDFField) Value() (any, error) {
 	case *cos.Name:
 		return value.Name(), nil
 	case *cos.Array:
-		return stringStringList(value), nil
+		return value.ToStringStringList(), nil
 	case *cos.StringObj:
 		return value.Value(), nil
 	case *cos.Stream:
@@ -164,23 +164,6 @@ func (f *FDFField) Value() (any, error) {
 	default:
 		return nil, fmt.Errorf("Error: Unknown type for field import: %v", value)
 	}
-}
-
-// stringStringList is COSArray.toCOSStringStringList, which casts every entry to
-// COSString.
-//
-// Java raises ClassCastException on an entry that is not one; the port panics,
-// which is the same unchecked failure.
-func stringStringList(array *cos.Array) []string {
-	out := make([]string, 0, array.Size())
-	for _, item := range array.ToList() {
-		str, isString := item.(*cos.StringObj)
-		if !isString {
-			panic(fmt.Sprintf("fdf: %T cannot be cast to COSString", item))
-		}
-		out = append(out, str.Value())
-	}
-	return out
 }
 
 // COSValue returns the value of the field as the COS object it is written as,

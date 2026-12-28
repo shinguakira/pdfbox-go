@@ -4,6 +4,7 @@ package multipdf_test
 // pdfbox/src/test/java/org/apache/pdfbox/multipdf/PageExtractorTest.java.
 
 import (
+	"math"
 	"testing"
 
 	"github.com/shinguakira/pdfbox-go/go/pdfbox"
@@ -70,4 +71,54 @@ func TestExtract(t *testing.T) {
 	result = extract(instance)
 	assertPages(0, result)
 	closeDoc(result)
+
+	instance = multipdf.NewPageExtractorOfRange(sourcePdf, 0, 1)
+	result = extract(instance)
+	assertPages(1, result)
+	closeDoc(result)
+
+	instance = multipdf.NewPageExtractorOfRange(sourcePdf, 99, 1)
+	result = extract(instance)
+	assertPages(0, result)
+	closeDoc(result)
+
+	instance = multipdf.NewPageExtractorOfRange(sourcePdf, 99, 100)
+	result = extract(instance)
+	assertPages(0, result)
+	closeDoc(result)
+}
+
+// TestExtractCountsInThirtyTwoBits is the guard at the top of extract(), which
+// Java evaluates in int. For an end page of Integer.MAX_VALUE and a start page
+// of 0, `endPage - startPage + 1` is 2147483648, which an int cannot hold: it
+// wraps to Integer.MIN_VALUE, is not above zero, and the answer is the blank
+// document for a range that plainly holds the whole source. That looks wrong,
+// and it is the Java's, so it is carried.
+//
+// Both expected values are the wrapped 32 bit sums, worked out from the Java
+// source: 2147483647 - 0 + 1 is -2147483648, and 5 - (-2147483648) + 1 is
+// 2147483654, which is -2147483642 once it wraps.
+func TestExtractCountsInThirtyTwoBits(t *testing.T) {
+	sourcePdf, err := pdfbox.LoadPDF(inputFixture + "cweb.pdf")
+	if err != nil {
+		t.Fatalf("LoadPDF: %v", err)
+	}
+	defer closeDoc(sourcePdf)
+
+	for _, c := range []struct {
+		name       string
+		start, end int
+	}{
+		{"end page of Integer.MAX_VALUE from page 0", 0, math.MaxInt32},
+		{"start page of Integer.MIN_VALUE", math.MinInt32, 5},
+	} {
+		result, err := multipdf.NewPageExtractorOfRange(sourcePdf, c.start, c.end).Extract()
+		if err != nil {
+			t.Fatalf("%s: Extract: %v", c.name, err)
+		}
+		if got := result.NumberOfPages(); got != 0 {
+			t.Errorf("%s: NumberOfPages() = %d, want the blank document", c.name, got)
+		}
+		closeDoc(result)
+	}
 }

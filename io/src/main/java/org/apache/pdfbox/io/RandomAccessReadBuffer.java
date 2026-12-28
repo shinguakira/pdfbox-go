@@ -188,6 +188,11 @@ public class RandomAccessReadBuffer implements RandomAccessRead
             bufferListIndex = bufferListMaxIndex;
             currentBuffer = bufferList.get(bufferListIndex);
             currentBufferPointer = chunkSize > 0 ? (int) (size % chunkSize) : 0;
+            if (size > 0 && currentBufferPointer == 0)
+            {
+                // PDFBOX-6389
+                currentBufferPointer = chunkSize;
+            }
         }
         currentBuffer.position(currentBufferPointer);
     }
@@ -233,6 +238,42 @@ public class RandomAccessReadBuffer implements RandomAccessRead
      * {@inheritDoc}
      */
     @Override
+    public int peek() throws IOException
+    {
+        checkClosed();
+        // the parsers call it for many bytes: read the next byte of the current chunk directly
+        // instead of reading it and seeking back
+        if (pointer < size && currentBufferPointer < chunkSize)
+        {
+            return currentBuffer.get(currentBufferPointer) & 0xff;
+        }
+        return RandomAccessRead.super.peek();
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public void rewind(int bytes) throws IOException
+    {
+        checkClosed();
+        if (bytes >= 0 && bytes <= currentBufferPointer)
+        {
+            // the new position is in the current chunk
+            currentBufferPointer -= bytes;
+            pointer -= bytes;
+            currentBuffer.position(currentBufferPointer);
+        }
+        else
+        {
+            seek(pointer - bytes);
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
     public int read(byte[] b, int offset, int length) throws IOException
     {
         checkClosed();
@@ -254,7 +295,12 @@ public class RandomAccessReadBuffer implements RandomAccessRead
             {
                 nextBuffer();
             }
-            bytesRead += readRemainingBytes(b, offset + bytesRead, length - bytesRead);
+            int br = readRemainingBytes(b, offset + bytesRead, length - bytesRead);
+            if (br == -1)
+            {
+                break;
+            }
+            bytesRead += br;
         }
         return bytesRead;
     }

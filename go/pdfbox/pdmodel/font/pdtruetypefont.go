@@ -1,10 +1,8 @@
 package font
 
 import (
-	"bytes"
 	"fmt"
 	"log/slog"
-	"sort"
 	"strconv"
 
 	"github.com/shinguakira/pdfbox-go/go/awt/geom"
@@ -21,32 +19,6 @@ const (
 	startRangeF100 = 0xF100
 	startRangeF200 = 0xF200
 )
-
-// invertedMacOSRoman maps a glyph name onto its Mac OS Roman code, keeping the
-// first code each name is seen at.
-var invertedMacOSRoman = func() map[string]int {
-	inverted := make(map[string]int, 250)
-	codeToName := MacOSRomanCodeToName()
-	// Java walks a HashMap and keeps the first value it meets for each name;
-	// the port walks the codes in order, so that the map is always the same.
-	codes := make([]int, 0, len(codeToName))
-	for code := range codeToName {
-		codes = append(codes, code)
-	}
-	sort.Ints(codes)
-	for _, code := range codes {
-		if _, ok := inverted[codeToName[code]]; !ok {
-			inverted[codeToName[code]] = code
-		}
-	}
-	return inverted
-}()
-
-// MacOSRomanCodeToName returns the code to name mapping of the Mac OS Roman
-// encoding.
-func MacOSRomanCodeToName() map[int]string {
-	return encoding.MacOSRomanEncodingInstance.CodeToNameMap()
-}
 
 // PDTrueTypeFont is a TrueType font of a PDF.
 //
@@ -176,16 +148,6 @@ func (f *PDTrueTypeFont) readEncodingFromFont() (encoding.Encoding, error) {
 	return encoding.NewBuiltInEncoding(codeToName), nil
 }
 
-// ReadCode reads one character code from the stream.
-func (f *PDTrueTypeFont) ReadCode(in *bytes.Reader) (int, error) {
-	b, err := in.ReadByte()
-	if err != nil {
-		// Java's InputStream.read returns -1 at the end rather than throwing.
-		return -1, nil
-	}
-	return int(b), nil
-}
-
 // BoundingBox returns the box every glyph of the font fits in.
 func (f *PDTrueTypeFont) BoundingBox() (*fontutil.BoundingBox, error) {
 	if f.fontBBox == nil {
@@ -257,13 +219,17 @@ func (f *PDTrueTypeFont) Height(code int) (float32, error) {
 
 // encodeCodePoint returns the bytes that draw the given code point.
 func (f *PDTrueTypeFont) encodeCodePoint(unicode int) ([]byte, error) {
+	if encodedCodepoint, ok := f.codepointToEncodingMap.get(unicode); ok {
+		return encodedCodepoint, nil
+	}
+
+	var encodedCodepoint []byte
 	if f.encoding != nil {
 		name := f.GlyphList().CodePointToName(unicode)
 		if !f.encoding.ContainsName(name) {
 			return nil, fmt.Errorf("font: U+%04X is not available in font %s encoding: %s",
 				unicode, f.Name(), f.encoding.EncodingName())
 		}
-		inverted := f.encoding.NameToCodeMap()
 		hasGlyph, err := f.ttf.HasGlyph(name)
 		if err != nil {
 			return nil, err
@@ -279,32 +245,35 @@ func (f *PDTrueTypeFont) encodeCodePoint(unicode int) ([]byte, error) {
 				return nil, fmt.Errorf("font: No glyph for U+%04X in font %s", unicode, f.Name())
 			}
 		}
-		code := inverted[name]
-		return []byte{byte(code)}, nil
+		// ContainsName has just said the encoding holds the name, so there is a code.
+		code, _ := f.encoding.Code(name)
+		encodedCodepoint = []byte{byte(code)}
+	} else {
+		// use TTF font's built-in encoding
+		name := f.GlyphList().CodePointToName(unicode)
+		hasGlyph, err := f.ttf.HasGlyph(name)
+		if err != nil {
+			return nil, err
+		}
+		if !hasGlyph {
+			return nil, fmt.Errorf("font: No glyph for U+%04X in font %s", unicode, f.Name())
+		}
+		gid, err := f.ttf.NameToGID(name)
+		if err != nil {
+			return nil, err
+		}
+		gidToCode, err := f.GIDToCode()
+		if err != nil {
+			return nil, err
+		}
+		code, ok := gidToCode[gid]
+		if !ok {
+			return nil, fmt.Errorf("font: U+%04X is not available in font %s encoding", unicode, f.Name())
+		}
+		encodedCodepoint = []byte{byte(code)}
 	}
-
-	// use TTF font's built-in encoding
-	name := f.GlyphList().CodePointToName(unicode)
-	hasGlyph, err := f.ttf.HasGlyph(name)
-	if err != nil {
-		return nil, err
-	}
-	if !hasGlyph {
-		return nil, fmt.Errorf("font: No glyph for U+%04X in font %s", unicode, f.Name())
-	}
-	gid, err := f.ttf.NameToGID(name)
-	if err != nil {
-		return nil, err
-	}
-	gidToCode, err := f.GIDToCode()
-	if err != nil {
-		return nil, err
-	}
-	code, ok := gidToCode[gid]
-	if !ok {
-		return nil, fmt.Errorf("font: U+%04X is not available in font %s encoding", unicode, f.Name())
-	}
-	return []byte{byte(code)}, nil
+	f.codepointToEncodingMap.put(unicode, encodedCodepoint)
+	return encodedCodepoint, nil
 }
 
 // GIDToCode returns which character code reaches each glyph, keeping the lowest
@@ -575,7 +544,15 @@ func (f *PDTrueTypeFont) codeToGIDByName(name string) (int, error) {
 	}
 	// (1, 0) - (Macintosh, Roman)
 	if gid == 0 && f.cmapMacRoman != nil {
-		if macCode, ok := invertedMacOSRoman[name]; ok {
+		// Java asks the encoding for the code since PDFBOX-6287, where it asked a map
+		// of its own, built from the code to name map, before. The two differ at one
+		// name: MacOSRomanEncoding keeps the code 0333 of "currency", which it took
+		// from MacRomanEncoding, in its name to code map after it has given the code
+		// 0333 the name "Euro". The map of its own had no "currency". So a font without
+		// a glyph for "currency" in the (3, 1) cmap now gets the glyph of code 0333,
+		// which is the Euro glyph. That looks wrong; it is ported as written. See
+		// migration/JAVA-BUGS.md.
+		if macCode, ok := encoding.MacOSRomanEncodingInstance.Code(name); ok {
 			gid = f.cmapMacRoman.GetGlyphID(macCode)
 		}
 	}

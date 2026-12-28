@@ -128,6 +128,21 @@ func TestStringObjValue(t *testing.T) {
 	if got := NewStringObj(lineFeeds).Value(); got != lineFeeds {
 		t.Errorf("Value() = %q, want %q", got, lineFeeds)
 	}
+
+	// the last seven assertions of testGetString: white space around the digits
+	// and an odd number of them
+	for _, hex := range []string{
+		"7830", " 7830 ", "  7830  ", "783", " 783", "  783", "   783",
+	} {
+		parsed, err := ParseHexString(hex)
+		if err != nil {
+			t.Errorf("ParseHexString(%q): %v", hex, err)
+			continue
+		}
+		if got := parsed.Value(); got != "x0" {
+			t.Errorf("ParseHexString(%q).Value() = %q, want %q", hex, got, "x0")
+		}
+	}
 }
 
 func TestStringObjBytes(t *testing.T) {
@@ -257,10 +272,14 @@ func TestStringObjParseHexOddLength(t *testing.T) {
 	assertBytesEqual(t, []byte{0x41, 0xF0}, s.Bytes())
 }
 
-// TestStringObjParseHexWhitespace pins JAVA-BUGS entry 11. Java computes an
-// offset past the leading whitespace and then indexes from zero anyway, so only
-// trailing whitespace is really skipped; leading whitespace is read as hex
-// digits and rejected. The port carries that.
+// TestStringObjParseHexWhitespace is PDFBOX-6321, Apache 2daf9b1be, in the sync
+// of 2026-12-12 -- the entry that was JAVA-BUGS.md 11.
+//
+// Java computed an offset past the leading whitespace and then indexed from
+// zero anyway, so the spaces themselves were read as hex digits and the string
+// was rejected. Apache now indexes from that offset, so whitespace at either
+// end is skipped and the digits between are the string. Every value below is
+// the Java's as it now stands.
 func TestStringObjParseHexWhitespace(t *testing.T) {
 	// Trailing whitespace is skipped, because it is dropped by shortening the
 	// run rather than by moving the start.
@@ -270,21 +289,22 @@ func TestStringObjParseHexWhitespace(t *testing.T) {
 	}
 	assertBytesEqual(t, []byte{0x41, 0x42}, s.Bytes())
 
-	// Leading whitespace is not. The unused offset shortens the run to four
-	// characters, and the loop then reads the two spaces as a hex pair.
-	if _, err := ParseHexString("  4142  "); !errors.Is(err, ErrInvalidHexString) {
-		t.Errorf("ParseHexString err = %v, want ErrInvalidHexString — see JAVA-BUGS entry 11", err)
+	// Leading whitespace is skipped too, now that the offset is used.
+	leading, err := ParseHexString("  4142  ")
+	if err != nil {
+		t.Fatalf("ParseHexString with leading whitespace: %v", err)
 	}
+	assertBytesEqual(t, []byte{0x41, 0x42}, leading.Bytes())
 
-	// Under force parsing the same input yields the substitution character for
-	// the pair it could not read, rather than an error.
+	// Force parsing has nothing left to substitute for: there is no unreadable
+	// pair any more.
 	ForceParsing = true
 	defer func() { ForceParsing = false }()
 	forced, err := ParseHexString("  4142  ")
 	if err != nil {
 		t.Fatalf("ParseHexString under force parsing: %v", err)
 	}
-	assertBytesEqual(t, []byte{'?', 0x41}, forced.Bytes())
+	assertBytesEqual(t, []byte{0x41, 0x42}, forced.Bytes())
 }
 
 func TestStringObjString(t *testing.T) {
@@ -306,5 +326,32 @@ func TestStringObjBytesAreCopied(t *testing.T) {
 	out[0] = 'Y'
 	if got := s.Value(); got != "Type" {
 		t.Errorf("Value() = %q after mutating the returned slice, want %q", got, "Type")
+	}
+}
+
+// TestParseHexStringSkipsWhatCharacterIsWhitespaceSkips is the whitespace set
+// parseHex trims. Java asks Character.isWhitespace, which is true for U+0009 to
+// U+000D, U+001C to U+001F and U+0020 among the characters below U+0100 (read
+// out of Java 11), so a hex string may be padded with the four separator
+// controls U+001C to U+001F as well as with the usual blanks.
+func TestParseHexStringSkipsWhatCharacterIsWhitespaceSkips(t *testing.T) {
+	for _, c := range []byte{0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x1C, 0x1D, 0x1E, 0x1F, 0x20} {
+		pad := string([]byte{c})
+		for _, hex := range []string{pad + "4142", "4142" + pad, pad + "4142" + pad} {
+			parsed, err := ParseHexString(hex)
+			if err != nil {
+				t.Errorf("ParseHexString(%q): %v", hex, err)
+				continue
+			}
+			assertBytesEqual(t, []byte{0x41, 0x42}, parsed.Bytes())
+		}
+	}
+
+	// the controls and the spaces Character.isWhitespace does not know
+	for _, c := range []byte{0x00, 0x08, 0x0E, 0x1B, 0x7F, 0x85, 0xA0} {
+		hex := string([]byte{c}) + "4142"
+		if _, err := ParseHexString(hex); !errors.Is(err, ErrInvalidHexString) {
+			t.Errorf("ParseHexString(%q) error = %v, want ErrInvalidHexString", hex, err)
+		}
 	}
 }

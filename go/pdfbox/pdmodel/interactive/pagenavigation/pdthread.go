@@ -110,8 +110,8 @@ func NewPDThreadBeadOf(b *cos.Dictionary) *PDThreadBead {
 // NewPDThreadBead creates a new bead whose next and previous are itself.
 func NewPDThreadBead() *PDThreadBead {
 	b := &PDThreadBead{bead: cos.NewDictionary()}
-	// Java's COSName.BEAD is "BEAD"; the specification says /Bead. See
-	// migration/JAVA-BUGS.md 35.
+	// Java's COSName.BEAD is "Bead" since PDFBOX-6321, which is what the
+	// specification says. It was "BEAD" before.
 	b.bead.SetItem(cos.Type, cos.Bead)
 	b.setNextBead(b)
 	b.setPreviousBead(b)

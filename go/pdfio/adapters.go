@@ -36,8 +36,10 @@ func (r *Reader) Available() (int, error) {
 	if remaining <= 0 {
 		return 0, nil
 	}
-	// Java is Math.min(input.length() - position, Integer.MAX_VALUE), so a
-	// source larger than an int saturates rather than wrapping.
+	// Java is Math.max(0, Math.min(input.length() - position, Integer.MAX_VALUE))
+	// since PDFBOX-6321, so a source larger than an int saturates rather than
+	// wrapping. It had no Math.max before and answered a negative count for a
+	// position past the end.
 	if remaining > math.MaxInt32 {
 		return math.MaxInt32, nil
 	}

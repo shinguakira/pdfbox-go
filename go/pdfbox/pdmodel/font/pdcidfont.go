@@ -125,6 +125,18 @@ func (r verticalDisplacementRange) rangeMatches(value int) bool {
 	return value >= r.rangeStart && value <= r.rangeEnd
 }
 
+// widthRange is one run of CIDs sharing a width, which is what a `c_first
+// c_last w` entry of /W gives.
+type widthRange struct {
+	rangeStart int
+	rangeEnd   int
+	width      float32
+}
+
+func (r widthRange) rangeMatches(value int) bool {
+	return value >= r.rangeStart && value <= r.rangeEnd
+}
+
 // pdCIDFont is the state every CIDFont carries.
 type pdCIDFont struct {
 	// self is the CIDFont this state belongs to, which is how the shared
@@ -135,12 +147,23 @@ type pdCIDFont struct {
 	defaultWidth float32
 	averageWidth float32
 
+	// codeToWidth keeps what Width has answered for a character code. Java makes it
+	// a HashMap, so it is not safe for concurrent use.
+	codeToWidth map[int]float32
+
 	// vertical displacement, individual values
 	verticalDisplacementY map[int]float32
 	// position vectors, individual values
 	positionVectors map[int]util.Vector
 	// cid-ranges for verticalDisplacements and positionVectors
 	displacementRanges []verticalDisplacementRange
+	// cid-ranges for horizontal widths
+	widthRanges []widthRange
+	// Using ranges instead of just storing the widths was done because of OOM
+	// conditions in PDFBOX-6319 and PDFBOX-6175. The code changes result in
+	// different behavior if ranges overlap, or if ranges and individual widths
+	// overlap, and individual widths are considered first. The new behavior may
+	// be slightly slower.
 
 	dw2 [2]float32
 
@@ -158,6 +181,7 @@ type pdCIDFont struct {
 func newPDCIDFont(fontDictionary *cos.Dictionary) pdCIDFont {
 	return pdCIDFont{
 		widths:                map[int]float32{},
+		codeToWidth:           map[int]float32{},
 		verticalDisplacementY: map[int]float32{},
 		positionVectors:       map[int]util.Vector{},
 		dw2:                   [2]float32{880, -1000},
@@ -168,6 +192,7 @@ func newPDCIDFont(fontDictionary *cos.Dictionary) pdCIDFont {
 // initCIDFont finishes what newPDCIDFont starts.
 func (f *pdCIDFont) initCIDFont(resourceCache ResourceCache) {
 	f.readWidths()
+	f.readDW2()
 	f.readVerticalDisplacements()
 
 	var fd *PDFontDescriptor
@@ -236,15 +261,20 @@ func (f *pdCIDFont) readWidths() {
 		startRange := firstCode.IntValue()
 		endRange := secondCode.IntValue()
 		width := rangeWidth.FloatValue()
-		for i := startRange; i <= endRange; i++ {
-			f.widths[i] = width
+		if endRange >= startRange {
+			f.widthRanges = append(f.widthRanges, widthRange{
+				rangeStart: startRange,
+				rangeEnd:   endRange,
+				width:      width,
+			})
 		}
 	}
 }
 
-func (f *pdCIDFont) readVerticalDisplacements() {
+func (f *pdCIDFont) readDW2() {
 	// default position vector and vertical displacement vector
-	if dw2Array := f.dict.GetCOSArray(cos.DW2); dw2Array != nil {
+	dw2Array := f.dict.GetCOSArray(cos.DW2)
+	if dw2Array != nil && dw2Array.Size() >= 2 {
 		base0 := dw2Array.GetObject(0)
 		base1 := dw2Array.GetObject(1)
 		number0, ok0 := base0.(cos.Number)
@@ -254,51 +284,69 @@ func (f *pdCIDFont) readVerticalDisplacements() {
 			f.dw2[1] = number1.FloatValue()
 		}
 	}
+}
 
+func (f *pdCIDFont) readVerticalDisplacements() {
 	// vertical metrics for individual CIDs.
 	w2Array := f.dict.GetCOSArray(cos.W2)
 	if w2Array == nil {
 		return
 	}
-	// Java casts every entry with (COSNumber) and indexes past the end without
-	// checking, so a malformed /W2 array throws ClassCastException or
-	// IndexOutOfBoundsException out of the font's constructor. Both are
-	// unchecked; the port lets the equivalent panic out, which is what a failed
-	// type assertion and an out-of-range index already do.
-	numberAt := func(index int) cos.Number {
-		return w2Array.GetObject(index).(cos.Number)
-	}
-	for i := 0; i < w2Array.Size(); i++ {
-		c := numberAt(i)
-		i++
-		next := w2Array.GetObject(i)
-		if array, ok := next.(*cos.Array); ok {
-			for j := 0; j < array.Size(); j++ {
-				cid := c.IntValue() + j/3
-				w1y := array.GetObject(j).(cos.Number)
-				j++
-				v1x := array.GetObject(j).(cos.Number)
-				j++
-				v1y := array.GetObject(j).(cos.Number)
-				f.verticalDisplacementY[cid] = w1y.FloatValue()
-				f.positionVectors[cid] = util.NewVector(v1x.FloatValue(), v1y.FloatValue())
-			}
+	i := 0
+	for i < w2Array.Size()-1 {
+		c, isNumber := w2Array.GetObject(i).(cos.Number)
+		if !isNumber {
+			i++
 			continue
 		}
-		last := next.(cos.Number)
-		first := c.IntValue()
 		i++
-		w1y := numberAt(i)
+		next := w2Array.GetObject(i)
+		if array, isArray := next.(*cos.Array); isArray {
+			for j := 0; j < array.Size()-2; j++ {
+				cid := c.IntValue() + j/3
+				w1y := array.GetObject(j)
+				j++
+				v1x := array.GetObject(j)
+				j++
+				v1y := array.GetObject(j)
+				w1yNumber, isW1y := w1y.(cos.Number)
+				v1xNumber, isV1x := v1x.(cos.Number)
+				v1yNumber, isV1y := v1y.(cos.Number)
+				if !(isW1y && isV1x && isV1y) {
+					slog.Warn("Expected three numbers", "w1y", w1y, "v1x", v1x, "v1y", v1y)
+					break
+				}
+				f.verticalDisplacementY[cid] = w1yNumber.FloatValue()
+				f.positionVectors[cid] = util.NewVector(v1xNumber.FloatValue(), v1yNumber.FloatValue())
+			}
+		} else if last, isNumber := next.(cos.Number); isNumber {
+			if i+3 >= w2Array.Size() {
+				slog.Warn("Aborting read of 3 elements of /W2 table", "index", i,
+					"size", w2Array.Size())
+				break
+			}
+			first := c.IntValue()
+			i++
+			w1y := w2Array.GetObject(i)
+			i++
+			v1x := w2Array.GetObject(i)
+			i++
+			v1y := w2Array.GetObject(i)
+			w1yNumber, isW1y := w1y.(cos.Number)
+			v1xNumber, isV1x := v1x.(cos.Number)
+			v1yNumber, isV1y := v1y.(cos.Number)
+			if !(isW1y && isV1x && isV1y) {
+				slog.Warn("Expected three numbers", "w1y", w1y, "v1x", v1x, "v1y", v1y)
+				break
+			}
+			f.displacementRanges = append(f.displacementRanges, verticalDisplacementRange{
+				rangeStart:          first,
+				rangeEnd:            last.IntValue(),
+				positionVector:      util.NewVector(v1xNumber.FloatValue(), v1yNumber.FloatValue()),
+				verticalDisplacment: w1yNumber.FloatValue(),
+			})
+		}
 		i++
-		v1x := numberAt(i)
-		i++
-		v1y := numberAt(i)
-		f.displacementRanges = append(f.displacementRanges, verticalDisplacementRange{
-			rangeStart:          first,
-			rangeEnd:            last.IntValue(),
-			positionVector:      util.NewVector(v1x.FloatValue(), v1y.FloatValue()),
-			verticalDisplacment: w1y.FloatValue(),
-		})
 	}
 }
 
@@ -338,14 +386,28 @@ func (f *pdCIDFont) getWidthForCID(cid int) float32 {
 	if width, ok := f.widths[cid]; ok {
 		return width
 	}
+	for _, widthRange := range f.widthRanges {
+		if widthRange.rangeMatches(cid) {
+			return widthRange.width
+		}
+	}
 	return f.getDefaultWidth()
 }
 
 // HasExplicitWidth reports whether the Font dictionary specifies an explicit
-// width for the given glyph.
+// width for the given glyph. This includes Width and W but not default width
+// entries.
 func (f *pdCIDFont) HasExplicitWidth(code int, parent *PDType0Font) (bool, error) {
-	_, ok := f.widths[f.self.CodeToCID(code, parent)]
-	return ok, nil
+	cid := f.self.CodeToCID(code, parent)
+	if _, ok := f.widths[cid]; ok {
+		return true, nil
+	}
+	for _, widthRange := range f.widthRanges {
+		if widthRange.rangeMatches(cid) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // PositionVector returns the position vector (v), in text space, for the given
@@ -388,7 +450,12 @@ func (f *pdCIDFont) Width(code int, parent *PDType0Font) (float32, error) {
 	// in the CIDFont program, but PDFBOX-563 shows that when they are not,
 	// Acrobat overrides the embedded font widths with the widths given in the
 	// font dictionary
-	return f.getWidthForCID(f.self.CodeToCID(code, parent)), nil
+	if width, ok := f.codeToWidth[code]; ok {
+		return width, nil
+	}
+	width := f.getWidthForCID(f.self.CodeToCID(code, parent))
+	f.codeToWidth[code] = width
+	return width, nil
 }
 
 // AverageFontWidth returns the average width of the glyphs.
@@ -398,11 +465,20 @@ func (f *pdCIDFont) Width(code int, parent *PDType0Font) (float32, error) {
 func (f *pdCIDFont) AverageFontWidth() float32 {
 	if f.averageWidth == 0 {
 		var totalWidths float32
-		characterCount := 0
+		var characterCount int64
 		for _, width := range f.widths {
 			if width > 0 {
 				totalWidths += width
 				characterCount++
+			}
+		}
+		for _, widthRange := range f.widthRanges {
+			if widthRange.width > 0 {
+				rangeSize := int64(widthRange.rangeEnd) - int64(widthRange.rangeStart) + 1
+				// float32(...) rounds the product before it is added, as Java's
+				// float arithmetic does, instead of letting it fuse
+				totalWidths += float32(float32(rangeSize) * widthRange.width)
+				characterCount += rangeSize
 			}
 		}
 		if characterCount != 0 {

@@ -32,6 +32,12 @@ func TestASCIIHexTreatsABadDigitAsZero(t *testing.T) {
 		{"Z465", []byte{0x04, 0x65}},
 		// both nibbles bad is a zero byte, not 0xEF
 		{"ZZ65", []byte{0x00, 0x65}},
+		// ASCIIHexFilterTest.testBadNibble1, testBadNibble2 and testBadNibble3:
+		// the bad digit before the end of data, the bad digit at the end of the
+		// input, and two of them
+		{"X3>", []byte{3}},
+		{"2X", []byte{32}},
+		{"XX", []byte{0}},
 	}
 	for _, c := range cases {
 		var out bytes.Buffer

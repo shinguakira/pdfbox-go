@@ -61,41 +61,45 @@ final class FontMapperImpl implements FontMapper
         // substitutes for standard 14 fonts
         addSubstitutes("Courier",
                 new ArrayList<>(Arrays.asList("CourierNew", "CourierNewPSMT", "LiberationMono",
-                        "NimbusMonL-Regu")));
+                        "Cousine-Regular", "NimbusMonL-Regu")));
         addSubstitutes("Courier-Bold",
                 new ArrayList<>(Arrays.asList("CourierNewPS-BoldMT", "CourierNew-Bold",
-                        "LiberationMono-Bold", "NimbusMonL-Bold")));
+                        "LiberationMono-Bold", "Cousine-Bold", "NimbusMonL-Bold")));
         addSubstitutes("Courier-Oblique",
                 new ArrayList<>(Arrays.asList("CourierNewPS-ItalicMT","CourierNew-Italic",
-                        "LiberationMono-Italic", "NimbusMonL-ReguObli")));
+                        "LiberationMono-Italic", "Cousine-Italic", "NimbusMonL-ReguObli")));
         addSubstitutes("Courier-BoldOblique",
                 new ArrayList<>(Arrays.asList("CourierNewPS-BoldItalicMT","CourierNew-BoldItalic",
-                        "LiberationMono-BoldItalic", "NimbusMonL-BoldObli")));
+                        "LiberationMono-BoldItalic", "Cousine-BoldItalic",
+                        "NimbusMonL-BoldObli")));
         addSubstitutes("Helvetica",
-                new ArrayList<>(Arrays.asList("ArialMT", "Arial", "LiberationSans", "NimbusSanL-Regu")));
+                new ArrayList<>(Arrays.asList("ArialMT", "Arial", "LiberationSans", "Arimo-Regular",
+                        "NimbusSanL-Regu")));
         addSubstitutes("Helvetica-Bold",
                 new ArrayList<>(Arrays.asList("Arial-BoldMT", "Arial-Bold", "LiberationSans-Bold",
-                        "NimbusSanL-Bold")));
+                        "Arimo-Bold", "NimbusSanL-Bold")));
         addSubstitutes("Helvetica-Oblique",
                 new ArrayList<>(Arrays.asList("Arial-ItalicMT", "Arial-Italic", "Helvetica-Italic",
-                        "LiberationSans-Italic", "NimbusSanL-ReguItal")));
+                        "LiberationSans-Italic", "Arimo-Italic", "NimbusSanL-ReguItal")));
         addSubstitutes("Helvetica-BoldOblique",
                 new ArrayList<>(Arrays.asList("Arial-BoldItalicMT", "Helvetica-BoldItalic",
-                        "LiberationSans-BoldItalic", "NimbusSanL-BoldItal")));
+                        "LiberationSans-BoldItalic", "Arimo-BoldItalic",
+                        "NimbusSanL-BoldItal")));
         addSubstitutes("Times-Roman",
                 new ArrayList<>(Arrays.asList("TimesNewRomanPSMT", "TimesNewRoman", "TimesNewRomanPS",
-                        "LiberationSerif", "NimbusRomNo9L-Regu")));
+                        "LiberationSerif", "Tinos-Regular", "NimbusRomNo9L-Regu")));
         addSubstitutes("Times-Bold",
                 new ArrayList<>(Arrays.asList("TimesNewRomanPS-BoldMT", "TimesNewRomanPS-Bold",
-                        "TimesNewRoman-Bold", "LiberationSerif-Bold",
+                        "TimesNewRoman-Bold", "LiberationSerif-Bold", "Tinos-Bold",
                         "NimbusRomNo9L-Medi")));
         addSubstitutes("Times-Italic",
                 new ArrayList<>(Arrays.asList("TimesNewRomanPS-ItalicMT", "TimesNewRomanPS-Italic",
-                        "TimesNewRoman-Italic", "LiberationSerif-Italic",
+                        "TimesNewRoman-Italic", "LiberationSerif-Italic", "Tinos-Italic",
                         "NimbusRomNo9L-ReguItal")));
         addSubstitutes("Times-BoldItalic",
                 new ArrayList<>(Arrays.asList("TimesNewRomanPS-BoldItalicMT", "TimesNewRomanPS-BoldItalic",
                         "TimesNewRoman-BoldItalic", "LiberationSerif-BoldItalic",
+                        "Tinos-BoldItalic",
                         "NimbusRomNo9L-MediItal")));
         addSubstitutes("Symbol", new ArrayList<>(Arrays.asList("Symbol", "SymbolMT", "StandardSymL")));
         addSubstitutes("ZapfDingbats", new ArrayList<>(Arrays.asList("ZapfDingbatsITCbyBT-Regular", 
@@ -320,18 +324,15 @@ final class FontMapperImpl implements FontMapper
         {
             return new FontMapping<>(ttf, false);
         }
-        else
+        // fallback - todo: i.e. fuzzy match
+        String fontName = getFallbackFontName(fontDescriptor);
+        ttf = (TrueTypeFont) findFont(FontFormat.TTF, fontName);
+        if (ttf == null)
         {
-            // fallback - todo: i.e. fuzzy match
-            String fontName = getFallbackFontName(fontDescriptor);
-            ttf = (TrueTypeFont) findFont(FontFormat.TTF, fontName);
-            if (ttf == null)
-            {
-                // we have to return something here as TTFs aren't strictly required on the system
-                ttf = lastResortFont;
-            }
-            return new FontMapping<>(ttf, true);
+            // we have to return something here as TTFs aren't strictly required on the system
+            ttf = lastResortFont;
         }
+        return new FontMapping<>(ttf, true);
     }
 
     /**
@@ -349,18 +350,15 @@ final class FontMapperImpl implements FontMapper
         {
             return new FontMapping<>(font, false);
         }
-        else
+        // fallback - todo: i.e. fuzzy match
+        String fallbackName = getFallbackFontName(fontDescriptor);
+        font = findFontBoxFont(fallbackName);
+        if (font == null)
         {
-            // fallback - todo: i.e. fuzzy match
-            String fallbackName = getFallbackFontName(fontDescriptor);
-            font = findFontBoxFont(fallbackName);
-            if (font == null)
-            {
-                // we have to return something here as TTFs aren't strictly required on the system
-                font = lastResortFont;
-            }
-            return new FontMapping<>(font, true);
+            // we have to return something here as TTFs aren't strictly required on the system
+            font = lastResortFont;
         }
+        return new FontMapping<>(font, true);
     }
 
     /**
@@ -394,10 +392,12 @@ final class FontMapperImpl implements FontMapper
     /**
      * Finds a font with the given PostScript name, or a suitable substitute, or null.
      *
+     * @param format PFB, TTF or OTF
      * @param postScriptName PostScript font name
      */
     private FontBoxFont findFont(FontFormat format, String postScriptName)
     {
+        LOG.debug("findFont0: format '{}', postScriptName '{}'", format, postScriptName);
         // handle damaged PDFs, see PDFBOX-2884
         if (postScriptName == null)
         {
@@ -408,34 +408,38 @@ final class FontMapperImpl implements FontMapper
         getProvider();
 
         // first try to match the PostScript name
-        FontInfo info = getFont(format, postScriptName);
-        if (info != null)
+        FontInfo info1 = getFont(format, postScriptName);
+        if (info1 != null)
         {
-            return info.getFont();
+            LOG.debug("findFont1 (best found): {}", info1.getPostScriptName());
+            return info1.getFont();
         }
 
         // remove hyphens (e.g. Arial-Black -> ArialBlack)
-        info = getFont(format, postScriptName.replace("-", ""));
-        if (info != null)
+        FontInfo info2 = getFont(format, postScriptName.replace("-", ""));
+        if (info2 != null)
         {
-            return info.getFont();
+            LOG.debug("findFont2 (found by removing '-'): {}", info2::getPostScriptName);
+            return info2.getFont();
         }
 
         // then try named substitutes
         for (String substituteName : getSubstitutes(postScriptName))
         {
-            info = getFont(format, substituteName);
-            if (info != null)
+            FontInfo info3 = getFont(format, substituteName);
+            if (info3 != null)
             {
-                return info.getFont();
+                LOG.debug("findFont3 (got a substitute): {}", info3::getPostScriptName);
+                return info3.getFont();
             }
         }
 
         // then try converting Windows names e.g. (ArialNarrow,Bold) -> (ArialNarrow-Bold)
-        info = getFont(format, postScriptName.replace(",", "-"));
-        if (info != null)
+        FontInfo info6 = getFont(format, postScriptName.replace(",", "-"));
+        if (info6 != null)
         {
-            return info.getFont();
+            LOG.debug("findFont4 (found by replacing ','): {}", info6::getPostScriptName);
+            return info6.getFont();
         }
 
         if (postScriptName.contains(","))
@@ -443,19 +447,22 @@ final class FontMapperImpl implements FontMapper
             postScriptName = postScriptName.substring(0, postScriptName.indexOf(","));
             // PDFBOX-5806: try cutting font style and getting the basefont
             // eg. for "Wingdings,Bolt" to "Wingding-Regular" (including the following step)
-            info = getFont(format, postScriptName);
-            if (info != null)
+            FontInfo info5 = getFont(format, postScriptName);
+            if (info5 != null)
             {
-                return info.getFont();
+                LOG.debug("findFont5 (found by replacing ','): {}", info5::getPostScriptName);
+                return info5.getFont();
             }
         }
 
         // try appending "-Regular", works for Wingdings on windows
-        info = getFont(format, postScriptName + "-Regular");
-        if (info != null)
+        info6 = getFont(format, postScriptName + "-Regular");
+        if (info6 != null)
         {
-            return info.getFont();
+            LOG.debug("findFont6 (found by adding '-Regular'): {}", info6::getPostScriptName);
+            return info6.getFont();
         }
+        LOG.debug("findFont6: fail");        
         // no matches
         return null;
     }
@@ -512,7 +519,6 @@ final class FontMapperImpl implements FontMapper
             // "In Acrobat 3.0.1 and later, Type 0 fonts that use a CMap whose CIDSystemInfo
             // dictionary defines the Adobe-GB1, Adobe-CNS1 Adobe-Japan1, or Adobe-Korea1 character
             // collection can also be substituted." - Adobe Supplement to the ISO 32000
-
             String collection = cidSystemInfo.getRegistry() + "-" + cidSystemInfo.getOrdering();
             
             if (collection.equals("Adobe-GB1") || collection.equals("Adobe-CNS1") ||
@@ -529,14 +535,13 @@ final class FontMapperImpl implements FontMapper
                     {
                         return new CIDFontMapping((OpenTypeFont)font, null, true);
                     }
-                    else if (font != null)
+                    if (font != null)
                     {
                         return new CIDFontMapping(null, font, true);
                     }  
                 }
             }
         }
-
         // last-resort fallback
         return new CIDFontMapping(null, lastResortFont, true);
     }
@@ -563,9 +568,6 @@ final class FontMapperImpl implements FontMapper
             {
                 continue;
             }
-
-            FontMatch match = new FontMatch(info);
-
             // PDFBOX-6251: Avoid DroidSansFallback unless requested,
             // because latin glyphs are not properly supported
             if ("DroidSansFallback".equals(info.getPostScriptName()) &&
@@ -575,6 +577,7 @@ final class FontMapperImpl implements FontMapper
                 continue;
             }
 
+            FontMatch match = new FontMatch(info);
             // Panose is the most reliable
             if (fontDescriptor.getPanose() != null && info.getPanose() != null)
             {
@@ -699,69 +702,54 @@ final class FontMapperImpl implements FontMapper
             // PDFBOX-6249: Adobe-Identity-0 fonts (Noto CJK, Source Han) never match a ROS by
             // name; fall through to the code page bits
         }
+        long codePageRange = info.getCodePageRange();
+
+        long JIS_JAPAN = 1 << 17;
+        long CHINESE_SIMPLIFIED = 1 << 18;
+        long KOREAN_WANSUNG = 1 << 19;
+        long CHINESE_TRADITIONAL = 1 << 20;
+        long KOREAN_JOHAB = 1 << 21;
+
+        String postScriptName = info.getPostScriptName();
+        if (postScriptName != null)
         {
-            long codePageRange = info.getCodePageRange();
-            
-            long JIS_JAPAN = 1 << 17;
-            long CHINESE_SIMPLIFIED = 1 << 18;
-            long KOREAN_WANSUNG = 1 << 19;
-            long CHINESE_TRADITIONAL = 1 << 20;
-            long KOREAN_JOHAB = 1 << 21;
-            
-            String postScriptName = info.getPostScriptName();
-            if (postScriptName != null)
+            if ("MalgunGothic-Semilight".equals(postScriptName))
             {
-                if ("MalgunGothic-Semilight".equals(postScriptName))
+                // PDFBOX-4793 and PDF.js 10699: This font has only Korean, but has bits 17-21 set.
+                codePageRange &= ~(JIS_JAPAN | CHINESE_SIMPLIFIED | CHINESE_TRADITIONAL);
+            }
+            if (postScriptName.startsWith("NotoSans"))
+            {
+                String suffix = postScriptName.substring(8);
+                if (suffix.startsWith("HK") || suffix.startsWith("TC") || suffix.startsWith("CJKsc")
+                        || suffix.startsWith("CJKtc") || suffix.startsWith("CJKhk")
+                        || suffix.startsWith("KR") || suffix.startsWith("CJKkr"))
                 {
-                    // PDFBOX-4793 and PDF.js 10699: This font has only Korean, but has bits 17-21 set.
-                    codePageRange &= ~(JIS_JAPAN | CHINESE_SIMPLIFIED | CHINESE_TRADITIONAL);
+                    // PDFBOX-6249: These fonts have bit 17 set.
+                    codePageRange &= ~(JIS_JAPAN);
                 }
-                if (postScriptName.startsWith("NotoSans"))
+                if (suffix.startsWith("JP") || suffix.startsWith("CJKjp") || suffix.startsWith("KR")
+                        || suffix.startsWith("CJKkr"))
                 {
-                    String suffix = postScriptName.substring(8);
-                    if (suffix.startsWith("HK") ||
-                        suffix.startsWith("TC") ||
-                        suffix.startsWith("CJKsc") ||
-                        suffix.startsWith("CJKtc") ||
-                        suffix.startsWith("CJKhk") ||
-                        suffix.startsWith("KR") ||
-                        suffix.startsWith("CJKkr"))
-                    {
-                        // PDFBOX-6249: These fonts have bit 17 set.
-                        codePageRange &= ~(JIS_JAPAN);
-                    }
-                    if (suffix.startsWith("JP") ||
-                        suffix.startsWith("CJKjp") ||
-                        suffix.startsWith("KR") ||
-                        suffix.startsWith("CJKkr"))
-                    {
-                        // PDFBOX-6249: These fonts have at least one chinese bit set.
-                        codePageRange &= ~(CHINESE_SIMPLIFIED | CHINESE_TRADITIONAL);
-                    }
+                    // PDFBOX-6249: These fonts have at least one chinese bit set.
+                    codePageRange &= ~(CHINESE_SIMPLIFIED | CHINESE_TRADITIONAL);
                 }
-            }
-            if (ordering.equals("GB1") &&
-                    (codePageRange & CHINESE_SIMPLIFIED) == CHINESE_SIMPLIFIED)
-            {
-                return true;
-            }
-            else if (ordering.equals("CNS1") &&
-                    (codePageRange & CHINESE_TRADITIONAL) == CHINESE_TRADITIONAL)
-            {
-                return true;
-            }
-            else if (ordering.equals("Japan1") &&
-                    (codePageRange & JIS_JAPAN) == JIS_JAPAN)
-            {
-                return true;
-            }
-            else
-            {
-                return ordering.equals("Korea1") &&
-                        ((codePageRange & KOREAN_WANSUNG) == KOREAN_WANSUNG ||
-                         (codePageRange & KOREAN_JOHAB) == KOREAN_JOHAB);
             }
         }
+        if (ordering.equals("GB1") && (codePageRange & CHINESE_SIMPLIFIED) == CHINESE_SIMPLIFIED)
+        {
+            return true;
+        }
+        if (ordering.equals("CNS1") && (codePageRange & CHINESE_TRADITIONAL) == CHINESE_TRADITIONAL)
+        {
+            return true;
+        }
+        if (ordering.equals("Japan1") && (codePageRange & JIS_JAPAN) == JIS_JAPAN)
+        {
+            return true;
+        }
+        return ordering.equals("Korea1") && ((codePageRange & KOREAN_WANSUNG) == KOREAN_WANSUNG
+                || (codePageRange & KOREAN_JOHAB) == KOREAN_JOHAB);
     }
 
     /**
@@ -782,25 +770,5 @@ final class FontMapperImpl implements FontMapper
         {
             return Double.compare(match.score, this.score);
         }
-    }
-
-    /**
-     * For debugging. Prints all matches and returns the best match.
-     */
-    private FontMatch printMatches(PriorityQueue<FontMatch> queue)
-    {
-        FontMatch bestMatch = queue.peek();
-        System.out.println("-------");
-        while (!queue.isEmpty())
-        {
-            FontMatch match = queue.poll();
-            FontInfo info = match.info;
-            System.out.println(match.score + " | " + info.getMacStyle() + " " +
-                               info.getFamilyClass() + " " + info.getPanose() + " " +
-                               info.getCIDSystemInfo() + " " + info.getPostScriptName() + " " +
-                               info.getFormat());
-        }
-        System.out.println("-------");
-        return bestMatch;
     }
 }

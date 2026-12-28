@@ -2,6 +2,7 @@ package text
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/shinguakira/pdfbox-go/go/javatext/bidi"
 )
@@ -46,25 +47,23 @@ func handleDirection(word string) string {
 		level := levels[index]
 
 		if level&1 != 0 {
-			// Java walks the run backwards with charAt, a UTF-16 code unit at a
-			// time, so the two halves of a character outside the basic plane
-			// come out in the wrong order, no longer pair, and the character is
-			// destroyed. This walks it backwards by code point, which is what
-			// visual ordering means and what StringBuilder.reverse -- the same
-			// class's other reversal, in TextPosition.getVisuallyOrderedUnicode
-			// -- does. See migration/JAVA-BUGS.md 15.
-			//
-			// Java mirrors a character that Character.isMirrored says is
-			// mirrored and MIRRORING_CHAR_MAP has; every character the map
-			// holds, from BidiMirroring 8.0.0, is mirrored in the Unicode the
-			// running JDK carries, so the map alone answers the same.
-			characters := []rune(paragraph.Text(start, end))
-			for j := len(characters) - 1; j >= 0; j-- {
-				character := characters[j]
-				if mirrored, ok := mirroringCharMap[character]; ok {
-					character = mirrored
+			// The run is walked from its end. Java steps back by code point since
+			// PDFBOX-6339; it stepped by UTF-16 code unit with charAt before, which
+			// broke a character outside the basic plane.
+			run := paragraph.Text(start, end)
+			for len(run) > 0 {
+				// step back by code point to keep the order of surrogate pairs
+				codePoint, size := utf8.DecodeLastRuneInString(run)
+				run = run[:len(run)-size]
+				// MIRRORING_CHAR_MAP has only BMP characters. Java also asks
+				// isBmpCodePoint and Character.isMirrored; every character the map
+				// holds, from BidiMirroring 8.0.0, is a mirrored BMP character in the
+				// Unicode the running JDK carries, so the map alone answers the same.
+				if mirrored, ok := mirroringCharMap[codePoint]; ok {
+					result.WriteRune(mirrored)
+				} else {
+					result.WriteRune(codePoint)
 				}
-				result.WriteRune(character)
 			}
 		} else {
 			result.WriteString(paragraph.Text(start, end))

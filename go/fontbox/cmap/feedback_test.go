@@ -43,7 +43,7 @@ func TestToIntNarrowsToJavaInt(t *testing.T) {
 func TestToUnicodeOfHighFourByteCode(t *testing.T) {
 	c := newCMap()
 	code := []byte{0x80, 0x00, 0x00, 0x41}
-	c.addCharMapping(code, "A")
+	c.addCharMapping(code, unicodeString("A"))
 
 	if got, ok := c.ToUnicode(ToInt(code)); ok {
 		t.Errorf("ToUnicode(%d) = %q, want no mapping: Java looks in the two-byte map",

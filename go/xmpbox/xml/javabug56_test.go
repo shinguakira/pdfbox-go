@@ -31,7 +31,9 @@ func TestShortEndPacketIsRefused(t *testing.T) {
 	</rdf:RDF>
 </x:xmpmeta>`
 
-	for _, end := range []string{`<?xpacket end=?>`, `<?xpacket end="?>`} {
+	// The third is six characters long: the value is there and the closing
+	// quote is not, which Java's bound of seven refuses.
+	for _, end := range []string{`<?xpacket end=?>`, `<?xpacket end="?>`, `<?xpacket end="r?>`} {
 		_, err := xmpxml.NewDomXmpParser().ParseBytes([]byte(head + end))
 		if err == nil {
 			t.Errorf("the packet ending %q was accepted", end)

@@ -18,7 +18,7 @@ import (
 // The expected value is the arithmetic: the code the parent held is 0xFF.
 func TestUseCmapKeepsTheCodeFF(t *testing.T) {
 	parent := newCMap()
-	parent.addCharMapping([]byte{0xFF}, "A")
+	parent.addCharMapping([]byte{0xFF}, unicodeString("A"))
 
 	child := newCMap()
 	child.useCmap(parent)

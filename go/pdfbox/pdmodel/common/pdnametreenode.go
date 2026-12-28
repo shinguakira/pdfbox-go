@@ -52,6 +52,14 @@ type NameTreeNode[T COSObjectable] interface {
 	// SetNames sets the name to value mapping of this node.
 	SetNames(names map[string]T)
 
+	// TreeAsMap returns a flattened recursive map of the names on ALL levels.
+	TreeAsMap() (map[string]T, error)
+
+	// treeAsMap is the private getTreeAsMap(Set<COSArray>). It is in the
+	// interface so that a kid can be asked with the same visited set; every
+	// node embeds PDNameTreeNode, which supplies it.
+	treeAsMap(visited map[*cos.Array]bool) (map[string]T, error)
+
 	// UpperLimit returns the highest name in this node's subtree.
 	UpperLimit() string
 
@@ -105,10 +113,21 @@ func (n *PDNameTreeNode[T]) IsRootNode() bool { return n.parent == nil }
 
 // Kids returns the child nodes, or nil where the node has no /Kids.
 func (n *PDNameTreeNode[T]) Kids() *COSArrayList[NameTreeNode[T]] {
+	return n.kids(map[*cos.Array]bool{})
+}
+
+// kids is the private getKids(Set<COSArray>): a /Kids array that is in visited
+// already is a cycle, and answers nil.
+func (n *PDNameTreeNode[T]) kids(visited map[*cos.Array]bool) *COSArrayList[NameTreeNode[T]] {
 	kids := n.node.GetCOSArray(cos.Kids)
 	if kids == nil {
 		return nil
 	}
+	if visited[kids] {
+		slog.Warn("pdmodel: Skip cycle in name tree")
+		return nil
+	}
+	visited[kids] = true
 	pdObjects := make([]NameTreeNode[T], 0, kids.Size())
 	for i := 0; i < kids.Size(); i++ {
 		base := kids.GetObject(i)
@@ -349,4 +368,41 @@ func limitOf[T COSObjectable](node NameTreeNode[T], index int) (string, bool) {
 		return "", false
 	}
 	return str.Value(), true
+}
+
+// TreeAsMap returns a flattened recursive map of the names on ALL levels. The
+// key is the name, and the value depends on where the node is being used. The
+// map is never nil.
+//
+// Port of PDNameTreeNode.getTreeAsMap(), which PDFBOX-6274 introduced in place
+// of PDFMergerUtility.getIDTreeAsMap. A /Kids array met a second time is
+// skipped (PDFBOX-6347), so kids that lead back to a node do not overflow the
+// stack. Java's map keeps the order of the names; a Go map has no order.
+func (n *PDNameTreeNode[T]) TreeAsMap() (map[string]T, error) {
+	return n.treeAsMap(map[*cos.Array]bool{})
+}
+
+func (n *PDNameTreeNode[T]) treeAsMap(visited map[*cos.Array]bool) (map[string]T, error) {
+	own, err := n.Names()
+	if err != nil {
+		return nil, err
+	}
+	// must copy because the map is read only
+	names := make(map[string]T, len(own))
+	for key, value := range own {
+		names[key] = value
+	}
+	kids := n.kids(visited)
+	if kids != nil {
+		for kid := range kids.All {
+			kidNames, err := kid.treeAsMap(visited)
+			if err != nil {
+				return nil, err
+			}
+			for key, value := range kidNames {
+				names[key] = value
+			}
+		}
+	}
+	return names, nil
 }

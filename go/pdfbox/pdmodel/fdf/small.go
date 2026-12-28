@@ -240,7 +240,7 @@ func (t *FDFTemplate) Fields() *common.COSArrayList[*FDFField] {
 	if array != nil {
 		fields := make([]*FDFField, 0, array.Size())
 		for i := 0; i < array.Size(); i++ {
-			fields = append(fields, NewFDFFieldOf(array.GetObject(i).(*cos.Dictionary)))
+			fields = append(fields, NewFDFFieldOf(dictionaryAt(array, i)))
 		}
 		return common.NewCOSArrayListOf(fields, array)
 	}
@@ -288,7 +288,7 @@ func (p *FDFPage) Templates() *common.COSArrayList[*FDFTemplate] {
 	if array != nil {
 		objects := make([]*FDFTemplate, 0, array.Size())
 		for i := 0; i < array.Size(); i++ {
-			objects = append(objects, NewFDFTemplateOf(array.GetObject(i).(*cos.Dictionary)))
+			objects = append(objects, NewFDFTemplateOf(dictionaryAt(array, i)))
 		}
 		return common.NewCOSArrayListOf(objects, array)
 	}

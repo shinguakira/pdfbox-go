@@ -18,6 +18,7 @@ package org.apache.pdfbox.pdmodel.font;
 
 import java.awt.geom.GeneralPath;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Objects;
 
@@ -134,8 +135,7 @@ public class PDType3Font extends PDSimpleFont
     @Override
     public boolean hasGlyph(String name) throws IOException
     {
-        COSDictionary cp = getCharProcs();
-        return cp != null && cp.getCOSStream(COSName.getPDFName(name)) != null;
+        return getType3Stream(name) != null;
     }
 
     @Override
@@ -387,12 +387,28 @@ public class PDType3Font extends PDSimpleFont
      */
     public PDType3CharProc getCharProc(int code)
     {
-        if (getEncoding() == null || getCharProcs() == null)
+        if (getEncoding() == null)
         {
             return null;
         }
         String name = getEncoding().getName(code);
-        COSStream stream = getCharProcs().getCOSStream(COSName.getPDFName(name));
+        COSStream stream = getType3Stream(name);
         return stream != null ? new PDType3CharProc(this, stream) : null;
+    }
+
+    private COSStream getType3Stream(String name)
+    {
+        COSDictionary cp = getCharProcs();
+        if (cp == null)
+        {
+            return null;
+        }
+        COSStream stream = cp.getCOSStream(COSName.getPDFName(name));
+        if (stream == null)
+        {
+            // PDFBOX-6360: try different encoding
+            stream = cp.getCOSStream(COSName.getPDFName(name.getBytes(StandardCharsets.ISO_8859_1)));
+        }
+        return stream;
     }
 }

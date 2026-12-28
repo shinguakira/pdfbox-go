@@ -412,10 +412,14 @@ func (s *Stream) filterList() ([]filterCodec, error) {
 	case *Array:
 		out := make([]filterCodec, 0, filters.Size())
 		for i := 0; i < filters.Size(); i++ {
-			name, ok := filters.Get(i).(*Name)
+			// PDFBOX-6321 (Apache 2d4a953c4): a /Filter array may hold indirect
+			// references like any other array, so the entry is dereferenced
+			// before it is read as a name. Read with Get, a reference was
+			// refused as a forbidden type and the page was lost.
+			name, ok := filters.GetObject(i).(*Name)
 			if !ok {
 				return nil, fmt.Errorf("cos: forbidden type in filter array at %d: %T",
-					i, filters.Get(i))
+					i, filters.GetObject(i))
 			}
 			codec, err := s.codecFor(name)
 			if err != nil {

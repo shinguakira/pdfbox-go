@@ -216,7 +216,7 @@ func GetGlyphPath(baseName FontName, glyphName string) (*geom.Path2D, error) {
 				return nil, err
 			}
 			if name == "SymbolMT" {
-				if code, ok := encoding.SymbolEncodingInstance.NameToCodeMap()[glyphName]; ok {
+				if code, ok := encoding.SymbolEncodingInstance.Code(glyphName); ok {
 					uniName := getUniNameOfCodePoint(code + 0xF000)
 					hasGlyph, err := mappedFont.HasGlyph(uniName)
 					if err != nil {

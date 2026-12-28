@@ -24,6 +24,7 @@ import java.awt.image.BufferedImage;
 import java.awt.image.DataBuffer;
 import java.awt.image.DataBufferByte;
 import java.awt.image.Raster;
+import java.awt.image.RasterFormatException;
 import java.awt.image.WritableRaster;
 import java.io.IOException;
 import java.io.InputStream;
@@ -47,7 +48,9 @@ import org.apache.pdfbox.pdmodel.graphics.color.PDIndexed;
 final class SampledImageReader
 {
     private static final Logger LOG = LogManager.getLogger(SampledImageReader.class);
-    
+
+    private static final String SYSPROP_IMAGE_SIZE = "org.apache.pdfbox.pdmodel.graphics.image.maximagesize";
+
     private SampledImageReader()
     {
     }
@@ -184,9 +187,28 @@ final class SampledImageReader
         final int height = (int) Math.ceil(clipped.getHeight() / subsampling);
         final int bitsPerComponent = pdImage.getBitsPerComponent();
 
-        if (width <= 0 || height <= 0 || pdImage.getWidth() <= 0 || pdImage.getHeight() <= 0)
+        long maxBytes = 1_000_000_000L;
+        String sysProp = System.getProperty(SYSPROP_IMAGE_SIZE);
+        if (sysProp != null)
         {
-            throw new IOException("image width and height must be positive");
+            try
+            {
+                long parsed = Long.parseLong(sysProp);
+                if (parsed > 0)
+                {
+                    maxBytes = parsed;
+                }
+                // else ignore zero/negative values
+            }
+            catch (NumberFormatException e)
+            {
+                // ignore invalid value, keep default
+            }
+        }
+        if (width * height * (long) numComponents > maxBytes)
+        {
+            throw new IOException("Image storage size (" + width + " x " + height + " x " + numComponents +
+                    ") larger than " + maxBytes + "; increase " + SYSPROP_IMAGE_SIZE + " to override");
         }
 
         try
@@ -212,7 +234,7 @@ final class SampledImageReader
             }
             return fromAny(pdImage, raster, colorKey, clipped, subsampling, width, height);
         }
-        catch (NegativeArraySizeException | IllegalArgumentException ex)
+        catch (NegativeArraySizeException | IllegalArgumentException | RasterFormatException ex)
         {
             throw new IOException(ex);
         }
@@ -238,11 +260,6 @@ final class SampledImageReader
         final int height = pdImage.getHeight();
         final int bitsPerComponent = pdImage.getBitsPerComponent();
 
-        if (width <= 0 || height <= 0)
-        {
-            throw new IOException("image width and height must be positive");
-        }
-
         try
         {
             int dataBufferType = DataBuffer.TYPE_BYTE;
@@ -255,7 +272,7 @@ final class SampledImageReader
             readRasterFromAny(pdImage, raster);
             return raster;
         }
-        catch (NegativeArraySizeException | IllegalArgumentException ex)
+        catch (NegativeArraySizeException | IllegalArgumentException | RasterFormatException ex)
         {
             throw new IOException(ex);
         }
@@ -516,7 +533,7 @@ final class SampledImageReader
             // compromise between memory and time usage:
             // reading the whole image consumes too much memory
             // reading one pixel at a time makes it slow in our buffering infrastructure 
-            int i = 0;
+            int destPos = 0;
             for (int y = 0; y < starty + scanHeight; ++y)
             {
                 int inputResult = input.readNBytes(tempBytes, 0, tempBytes.length);
@@ -536,7 +553,9 @@ final class SampledImageReader
                 {
                     // Not the entire region was requested, but if no subsampling should
                     // be performed, we can still copy the entire part of this row
-                    System.arraycopy(tempBytes, startx * numComponents, bank, y * inputWidth * numComponents, scanWidth * numComponents);
+                    int len = scanWidth * numComponents;
+                    System.arraycopy(tempBytes, startx * numComponents, bank, destPos, len);
+                    destPos += len;
                 }
                 else
                 {
@@ -544,8 +563,8 @@ final class SampledImageReader
                     {
                         for (int c = 0; c < numComponents; c++)
                         {
-                            bank[i] = tempBytes[x * numComponents + c];
-                            ++i;
+                            bank[destPos] = tempBytes[x * numComponents + c];
+                            ++destPos;
                         }
                     }
                 }

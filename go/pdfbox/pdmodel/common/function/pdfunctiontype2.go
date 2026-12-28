@@ -22,7 +22,7 @@ var _ PDFunction = (*PDFunctionType2)(nil)
 
 // NewPDFunctionType2 creates an exponential function from its dictionary.
 func NewPDFunctionType2(function cos.Base) *PDFunctionType2 {
-	f := &PDFunctionType2{pdFunctionBase: newPDFunctionBase(function)}
+	f := &PDFunctionType2{pdFunctionBase: newPDFunctionBase(function, "PDFunctionType2")}
 
 	cosObject := f.COSDictionary()
 	f.c0 = cosObject.GetCOSArray(cos.C0)
@@ -41,12 +41,11 @@ func NewPDFunctionType2(function cos.Base) *PDFunctionType2 {
 		f.c1.Add(cos.FloatOne)
 	}
 
-	f.exponent = f.COSDictionary().GetFloat(cos.N, 0)
+	// Java's getFloat(COSName) is getFloat(key, -1), so a function without /N
+	// has the exponent -1, not 0.
+	f.exponent = f.COSDictionary().GetFloat(cos.N, -1)
 	return f
 }
-
-// FunctionType returns 2.
-func (f *PDFunctionType2) FunctionType() int { return 2 }
 
 // Eval interpolates exponentially between C0 and C1.
 func (f *PDFunctionType2) Eval(input []float32) ([]float32, error) {

@@ -58,7 +58,7 @@ func importFDFBase(field PDField, fdfField *fdf.FDFField) error {
 			if choice == nil {
 				return fmt.Errorf("Error:Unknown type for field import%v", fieldValue)
 			}
-			if err := choice.SetValues(stringStringList(value)); err != nil {
+			if err := choice.SetValues(value.ToStringStringList()); err != nil {
 				return err
 			}
 		default:
@@ -205,20 +205,6 @@ func asChoice(field PDField) *PDChoice {
 		return choice.choice()
 	}
 	return nil
-}
-
-// stringStringList is COSArray.toCOSStringStringList, which casts every entry to
-// COSString and so panics on an entry that is not one.
-func stringStringList(array *cos.Array) []string {
-	out := make([]string, 0, array.Size())
-	for _, item := range array.ToList() {
-		str, isString := item.(*cos.StringObj)
-		if !isString {
-			panic(fmt.Sprintf("form: %T cannot be cast to COSString", item))
-		}
-		out = append(out, str.Value())
-	}
-	return out
 }
 
 // ImportFDFDocument sets the values of the fields of the given form from the

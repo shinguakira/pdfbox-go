@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 )
 
 // ErrBufferClosed is returned by every operation on a scratch file buffer that
@@ -20,10 +21,13 @@ var ErrBufferClosed = errors.New("pdfio: buffer already closed")
 
 // ScratchFileBuffer holds its content in pages of a ScratchFile.
 //
-// Not safe for concurrent use, which is Java: the class synchronizes nothing of
-// its own and every field is plain. The ScratchFile behind it is shared and
-// locked; one buffer belongs to one reader or writer at a time.
+// Not safe for concurrent use, which is Java: the class synchronizes only close
+// and every field is plain. The ScratchFile behind it is shared and locked; one
+// buffer belongs to one reader or writer at a time.
 type ScratchFileBuffer struct {
+	// closeLock serializes closeBuffer, which is Java's synchronized close.
+	closeLock sync.Mutex
+
 	pageSize int
 
 	// pageHandler is the ScratchFile the pages come from, and nil once this
@@ -407,6 +411,8 @@ func (b *ScratchFileBuffer) Close() error {
 //
 // Port of close(boolean).
 func (b *ScratchFileBuffer) closeBuffer(removeBuffer bool) {
+	b.closeLock.Lock()
+	defer b.closeLock.Unlock()
 	if b.pageHandler == nil {
 		return
 	}

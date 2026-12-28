@@ -434,7 +434,7 @@ func from8bit(pdImage PDImage, raster *awtimage.Raster, clipped awtgeom.Rectangl
 	// compromise between memory and time usage:
 	// reading the whole image consumes too much memory
 	// reading one pixel at a time makes it slow in our buffering infrastructure
-	i := 0
+	destPos := 0
 	for y := 0; y < starty+scanHeight; y++ {
 		inputResult, _ := io.ReadFull(input, tempBytes)
 		if inputResult != len(tempBytes) {
@@ -447,23 +447,16 @@ func from8bit(pdImage PDImage, raster *awtimage.Raster, clipped awtgeom.Rectangl
 		if currentSubsampling == 1 {
 			// Not the entire region was requested, but if no subsampling should
 			// be performed, we can still copy the entire part of this row
-			//
-			// Java writes `y * inputWidth * numComponents`, which is the source
-			// row and the source stride where the raster being filled is the
-			// region; for any region that is a strict subset that lands on the
-			// wrong row and, once y is large enough, past the end of the
-			// raster. The row is y - starty and the stride is width, which is
-			// what the subsampled branch below reaches by running an index. See
-			// migration/JAVA-BUGS.md 31.
-			dst := (y - starty) * width * numComponents
-			for c := 0; c < scanWidth*numComponents; c++ {
-				bank[dst+c] = uint16(tempBytes[startx*numComponents+c])
+			rowLen := scanWidth * numComponents
+			for c := 0; c < rowLen; c++ {
+				bank[destPos+c] = uint16(tempBytes[startx*numComponents+c])
 			}
+			destPos += rowLen
 		} else {
 			for x := startx; x < startx+scanWidth; x += currentSubsampling {
 				for c := 0; c < numComponents; c++ {
-					bank[i] = uint16(tempBytes[x*numComponents+c])
-					i++
+					bank[destPos] = uint16(tempBytes[x*numComponents+c])
+					destPos++
 				}
 			}
 		}

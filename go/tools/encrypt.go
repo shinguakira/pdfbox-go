@@ -149,18 +149,18 @@ func (e *Encrypt) encrypt(ap *encryption.AccessPermission) error {
 
 	if len(e.certFileList) != 0 {
 		ppp := encryption.NewPublicKeyProtectionPolicy()
-		// One recipient for every certificate. Java builds the recipient once,
-		// outside the loop, and the loop overwrites its certificate and adds
-		// the same object again -- so with two -certFile options the policy
-		// holds two references to one recipient carrying the second
-		// certificate, and the first is lost. See migration/JAVA-BUGS.md 79.
+		// One recipient for every certificate. Java builds the recipient inside
+		// the loop since PDFBOX-6375. It built it once, outside the loop, and the
+		// loop overwrote its certificate and added the same object again -- so
+		// with two -certFile options the policy held two references to one
+		// recipient carrying the second certificate, and the first was lost.
 		for _, certFile := range e.certFileList {
+			recip := &encryption.PublicKeyRecipient{}
+			recip.SetPermission(ap)
 			certificate, err := readX509Certificate(certFile)
 			if err != nil {
 				return err
 			}
-			recip := &encryption.PublicKeyRecipient{}
-			recip.SetPermission(ap)
 			recip.SetX509(certificate)
 			ppp.AddRecipient(recip)
 		}

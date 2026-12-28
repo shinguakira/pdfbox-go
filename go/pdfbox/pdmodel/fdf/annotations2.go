@@ -118,14 +118,13 @@ func (a *FDFAnnotationFreeText) Justification() string {
 // SetRotation sets the /Rotate of the annotation.
 func (a *FDFAnnotationFreeText) SetRotation(rotation int) { a.annot.SetInt(cos.Rotate, rotation) }
 
-// Rotation returns the /Rotate of the annotation, written out as a number.
+// Rotation returns the number of degrees of clockwise rotation.
 //
-// Java reads the entry with getString, which answers only for a COSString and
-// so answered null for the integer setRotation wrote. Read as the integer it
-// is and written out, which is what the sibling Justification does. See
-// migration/JAVA-BUGS.md 44.
-func (a *FDFAnnotationFreeText) Rotation() string {
-	return strconv.Itoa(a.annot.GetIntDefault(cos.Rotate, 0))
+// Java returns an int read with getInt since PDFBOX-6321. It returned a String
+// read with getString before, which answers only for a COSString, so it
+// answered null for the integer setRotation wrote.
+func (a *FDFAnnotationFreeText) Rotation() int {
+	return a.annot.GetIntDefault(cos.Rotate, 0)
 }
 
 // SetDefaultAppearance sets the /DA of the annotation.

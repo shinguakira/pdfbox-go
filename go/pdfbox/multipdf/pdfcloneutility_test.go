@@ -175,3 +175,45 @@ func appendEmptyContentStream(t *testing.T, document *pdmodel.PDDocument, page *
 		t.Fatal(err)
 	}
 }
+
+// TestCloneMergeSharedDictionaries is testCloneMergeSharedDictionaries: "Source
+// and target have 20 levels of dictionaries, each with two entries pointing to
+// the same dictionary of the next level. The shared dictionaries must be merged
+// only once." (PDFBOX-6391)
+func TestCloneMergeSharedDictionaries(t *testing.T) {
+	doc := pdmodel.NewPDDocument()
+	defer doc.Close()
+
+	targetLeaf := cos.NewArray()
+	targetLeaf.Add(cos.IntegerOne)
+	target := createSharedDictionaries(20, targetLeaf)
+	sourceLeaf := cos.NewArray()
+	sourceLeaf.Add(cos.IntegerTwo)
+	source := createSharedDictionaries(20, sourceLeaf)
+
+	if err := multipdf.NewPDFCloneUtility(doc).CloneMerge(source, target); err != nil {
+		t.Fatalf("cloneMerge: %v", err)
+	}
+
+	if got := targetLeaf.Size(); got != 2 {
+		t.Fatalf("the target leaf holds %d entries, want 2", got)
+	}
+	if targetLeaf.Get(1) != cos.Base(cos.IntegerTwo) {
+		t.Errorf("the second entry of the target leaf is %v, want the integer 2", targetLeaf.Get(1))
+	}
+}
+
+// createSharedDictionaries creates the given number of levels of dictionaries,
+// the entries /A and /B of each one point to the dictionary of the next level.
+// The last one contains the given array as /Leaf.
+func createSharedDictionaries(levels int, leaf *cos.Array) *cos.Dictionary {
+	dict := cos.NewDictionary()
+	dict.SetItem(cos.GetPDFName("Leaf"), leaf)
+	for i := 0; i < levels; i++ {
+		parent := cos.NewDictionary()
+		parent.SetItem(cos.A, dict)
+		parent.SetItem(cos.B, dict)
+		dict = parent
+	}
+	return dict
+}

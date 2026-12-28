@@ -1,7 +1,6 @@
 package font
 
 import (
-	"bytes"
 	"fmt"
 	"log/slog"
 	"unicode/utf16"
@@ -281,15 +280,6 @@ func (f *PDType1CFont) readEncodingFromFont() (encoding.Encoding, error) {
 	return encoding.StandardEncodingInstance, nil
 }
 
-// ReadCode reads one character code from the stream.
-func (f *PDType1CFont) ReadCode(in *bytes.Reader) (int, error) {
-	b, err := in.ReadByte()
-	if err != nil {
-		return -1, err
-	}
-	return int(b), nil
-}
-
 // FontMatrix returns the transform from glyph space to text space.
 func (f *PDType1CFont) FontMatrix() *util.Matrix {
 	if f.fontMatrix != nil {
@@ -358,6 +348,10 @@ func (f *PDType1CFont) Height(code int) (float32, error) {
 
 // encodeCodePoint returns the bytes that draw the given code point.
 func (f *PDType1CFont) encodeCodePoint(unicode int) ([]byte, error) {
+	if encodedCodepoint, ok := f.codepointToEncodingMap.get(unicode); ok {
+		return encodedCodepoint, nil
+	}
+
 	name := f.GlyphList().CodePointToName(unicode)
 	if !f.encoding.ContainsName(name) {
 		return nil, fmt.Errorf("font: U+%04X ('%s') is not available in font %s encoding: %s",
@@ -368,8 +362,6 @@ func (f *PDType1CFont) encodeCodePoint(unicode int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	inverted := f.encoding.NameToCodeMap()
 
 	hasGlyph := false
 	if nameInFont != ".notdef" {
@@ -382,8 +374,10 @@ func (f *PDType1CFont) encodeCodePoint(unicode int) ([]byte, error) {
 		return nil, fmt.Errorf("font: No glyph for U+%04X in font %s", unicode, f.Name())
 	}
 
-	code := inverted[name]
-	return []byte{byte(code)}, nil
+	code, _ := f.encoding.Code(name)
+	encodedCodepoint := []byte{byte(code)}
+	f.codepointToEncodingMap.put(unicode, encodedCodepoint)
+	return encodedCodepoint, nil
 }
 
 // StringWidth returns how wide the given text is in this font.
@@ -393,30 +387,29 @@ func (f *PDType1CFont) StringWidth(text string) (float32, error) {
 		return 0, nil
 	}
 	var width float32
-	// Java walks the String by index and reads codePointAt at every one, so a
-	// character outside the basic plane is measured twice: once whole and once
-	// as its trailing surrogate. The second visit cannot be reached -- no glyph
-	// list in the tree holds a code point outside the basic plane, so such a
-	// character is named .notdef, and .notdef is the one name HasGlyph never
-	// answers true for, so the first visit fails first. Kept for that reason.
-	// See migration/JAVA-BUGS.md 18.
-	units := utf16Units(text)
-	for i := 0; i < len(units); i++ {
-		codePoint := codePointAt(units, i)
-		name := f.GlyphList().CodePointToName(codePoint)
-		hasGlyph, err := f.cffFont.HasGlyph(name)
-		if err != nil {
-			return 0, err
+	// Java walks the code points of the String since PDFBOX-6287. It walked it by
+	// index and read codePointAt at every one before, so a character outside the
+	// basic plane was measured twice: once whole and once as its trailing
+	// surrogate.
+	for _, r := range text {
+		codePoint := int(r)
+		codePointWidth, ok := f.codepointToWidthMap.get(codePoint)
+		if !ok {
+			name := f.GlyphList().CodePointToName(codePoint)
+			hasGlyph, err := f.cffFont.HasGlyph(name)
+			if err != nil {
+				return 0, err
+			}
+			if !hasGlyph {
+				return 0, fmt.Errorf("font: U+%04X ('%s') is not available in font %s",
+					codePoint, name, f.Name())
+			}
+			if codePointWidth, err = f.cffFont.GetWidth(name); err != nil {
+				return 0, err
+			}
+			f.codepointToWidthMap.put(codePoint, codePointWidth)
 		}
-		if !hasGlyph {
-			return 0, fmt.Errorf("font: U+%04X ('%s') is not available in font %s",
-				codePoint, name, f.Name())
-		}
-		charString, err := f.cffFont.Type1CharString(name)
-		if err != nil {
-			return 0, err
-		}
-		width += float32(charString.Width())
+		width += codePointWidth
 	}
 	return width, nil
 }

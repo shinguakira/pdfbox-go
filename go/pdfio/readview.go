@@ -1,6 +1,9 @@
 package pdfio
 
-import "io"
+import (
+	"fmt"
+	"io"
+)
 
 // ReadView exposes a section of another RandomAccessRead as a source in its own
 // right, clipping it to a start offset and a length.
@@ -86,21 +89,21 @@ func (v *ReadView) Seek(offset int64, whence int) (int64, error) {
 // Rewind seeks backwards within the view.
 //
 // Port of the overridden rewind(int), which rewinds the underlying source
-// rather than seeking the view. Java checks nothing here, so a rewind of more
-// bytes than the view has read landed the source before the view's own start
-// and left Position negative, and the view went on to read bytes it does not
-// cover. The check is Seek's, which is also what the interface's own default
-// rewind reaches, since that is seek(position - bytes). See
-// migration/JAVA-BUGS.md 67.
+// rather than seeking the view. Java checks the position since PDFBOX-6321. It
+// checked nothing before, so a rewind of more bytes than the view has read
+// landed the source before the view's own start and left Position negative, and
+// the view went on to read bytes it does not cover. The error wraps
+// ErrInvalidPosition, which is Seek's.
 func (v *ReadView) Rewind(bytes int64) error {
 	if err := v.checkClosed(); err != nil {
 		return err
 	}
-	if v.position-bytes < 0 {
-		return ErrInvalidPosition
-	}
 	if err := v.restorePosition(); err != nil {
 		return err
+	}
+	if v.position-bytes < 0 {
+		return fmt.Errorf("%w: Invalid rewind parameter %d at position %d would go before the beginning",
+			ErrInvalidPosition, bytes, v.position)
 	}
 	if err := Rewind(v.source, bytes); err != nil {
 		return err

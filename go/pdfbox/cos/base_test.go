@@ -1,6 +1,9 @@
 package cos
 
-import "testing"
+import (
+	"bytes"
+	"testing"
+)
 
 // Ported from pdfbox/src/test/java/org/apache/pdfbox/cos/TestCOSBase.java.
 //
@@ -28,28 +31,13 @@ func assertBaseContract(t *testing.T, b Base) {
 	}
 }
 
-// assertBytesEqual ports the testByteArrays helper.
-//
-// The Java helper asserts byteArr1.length against itself, so it never checks
-// that the lengths match and a result that is right as far as it goes but too
-// long passes. The lengths are compared here: this is a defect in a Java test,
-// and the Go test is what a fix branch can change. See
-// migration/JAVA-BUGS.md 4.
+// assertBytesEqual is Go's assertArrayEquals, which is what the Java tests call
+// since PDFBOX-6321 removed testByteArrays: the lengths and every byte must
+// match.
 func assertBytesEqual(t *testing.T, want, got []byte) {
 	t.Helper()
-	if len(got) != len(want) {
-		t.Fatalf("got %d bytes, want %d (got %q, want %q)",
-			len(got), len(want), got, want)
-	}
-	for i := range want {
-		if i >= len(got) {
-			// Java would throw ArrayIndexOutOfBoundsException here; failing is
-			// the closest equivalent.
-			t.Fatalf("byte %d missing: got %d bytes, want %d", i, len(got), len(want))
-		}
-		if want[i] != got[i] {
-			t.Fatalf("byte %d = %d, want %d (got %q, want %q)", i, got[i], want[i], got, want)
-		}
+	if !bytes.Equal(want, got) {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }
 

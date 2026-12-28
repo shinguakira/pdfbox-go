@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"strconv"
 	"strings"
 
@@ -15,6 +16,14 @@ import (
 const (
 	markEndOfDictionary = ">>"
 	markEndOfArray      = "]"
+
+	// a bfrange entry shall span 256 codes at most, allow 65536 for the
+	// malformed identity range <0000> <FFFF> <0000> (PDFBOX-4720)
+	maxMappingsPerBfrange = 0x10000
+
+	// fonts with 2-byte codes have up to 65536 codes, allow overlapping bfrange
+	// entries mapping each of them up to four times
+	maxBfrangeMappings = 4 * maxMappingsPerBfrange
 )
 
 // The token types parseNextToken hands back. Java returns a bare Object and
@@ -33,6 +42,12 @@ type Parser struct {
 	tokenParserByteBuffer [512]byte
 
 	strictMode bool
+}
+
+// mappingCounter counts the mappings created from the bfrange entries of a CMap.
+type mappingCounter struct {
+	count         int
+	limitReported bool
 }
 
 // NewParser creates a new instance of Parser.
@@ -63,6 +78,7 @@ func (p *Parser) ParsePredefined(name string) (*CMap, error) {
 // never nil unless the error is.
 func (p *Parser) Parse(randomAccessRead pdfio.RandomAccessRead) (*CMap, error) {
 	result := newCMap()
+	bfrangeMappings := &mappingCounter{}
 	var previousToken any
 	token, err := p.parseNextToken(randomAccessRead)
 	if err != nil {
@@ -88,7 +104,7 @@ func (p *Parser) Parse(randomAccessRead pdfio.RandomAccessRead) (*CMap, error) {
 				case "beginbfchar":
 					err = p.parseBeginbfchar(count, randomAccessRead, result)
 				case "beginbfrange":
-					err = p.parseBeginbfrange(count, randomAccessRead, result)
+					err = p.parseBeginbfrange(count, randomAccessRead, result, bfrangeMappings)
 				case "begincidchar":
 					err = p.parseBegincidchar(count, randomAccessRead, result)
 				case "begincidrange":
@@ -266,7 +282,7 @@ func (p *Parser) parseBeginbfchar(cosCount int, randomAccessRead pdfio.RandomAcc
 		case []byte:
 			result.addCharMapping(inputCode, createStringFromBytes(value))
 		case literalName:
-			result.addCharMapping(inputCode, value.name)
+			result.addCharMapping(inputCode, &value.name)
 		default:
 			return fmt.Errorf("Error parsing CMap beginbfchar, expected"+
 				"{COSString or COSName} and not %v", nextToken)
@@ -334,7 +350,7 @@ func (p *Parser) parseBegincidchar(cosCount int, randomAccessRead pdfio.RandomAc
 }
 
 func (p *Parser) parseBeginbfrange(cosCount int, randomAccessRead pdfio.RandomAccessRead,
-	result *CMap) error {
+	result *CMap, counter *mappingCounter) error {
 	for j := 0; j < cosCount; j++ {
 		nextToken, err := p.parseNextToken(randomAccessRead)
 		if err != nil {
@@ -372,7 +388,7 @@ func (p *Parser) parseBeginbfrange(cosCount int, randomAccessRead pdfio.RandomAc
 		if array, ok := nextToken.([]any); ok {
 			// ignore empty and malformed arrays
 			if len(array) != 0 && len(array) >= end-start {
-				p.addMappingFrombfrangeList(result, startCode, array)
+				p.addMappingFrombfrangeList(result, startCode, array, counter)
 			}
 			continue
 		}
@@ -398,16 +414,23 @@ func (p *Parser) parseBeginbfrange(cosCount int, randomAccessRead pdfio.RandomAc
 				startCode[1] = 0
 				tokenBytes[0] = byte(i)
 				tokenBytes[1] = 0
-				p.addMappingFrombfrange(result, startCode, 256, tokenBytes)
+				p.addMappingFrombfrange(result, startCode, 256, tokenBytes, counter)
 			}
 		} else {
-			p.addMappingFrombfrange(result, startCode, end-start+1, tokenBytes)
+			span := int64(end) - int64(start) + 1
+			if span > maxMappingsPerBfrange {
+				warnLimitReached(counter, fmt.Sprintf("bfrange entry spans %d codes, only the first %d are mapped",
+					span, maxMappingsPerBfrange))
+				span = maxMappingsPerBfrange
+			}
+			p.addMappingFrombfrange(result, startCode, int(span), tokenBytes, counter)
 		}
 	}
 	return nil
 }
 
-func (p *Parser) addMappingFrombfrangeList(cmap *CMap, startCode []byte, tokenBytesList []any) {
+func (p *Parser) addMappingFrombfrangeList(cmap *CMap, startCode []byte, tokenBytesList []any,
+	counter *mappingCounter) {
 	for _, token := range tokenBytesList {
 		// Java declares the list as List<byte[]> and blows up on anything else;
 		// the port skips what it cannot cast rather than panicking, because the
@@ -416,20 +439,52 @@ func (p *Parser) addMappingFrombfrangeList(cmap *CMap, startCode []byte, tokenBy
 		if !ok {
 			continue
 		}
+		if !countMapping(counter) {
+			break
+		}
 		cmap.addCharMapping(startCode, createStringFromBytes(tokenBytes))
-		increment(startCode, len(startCode)-1, false)
+		if !increment(startCode, len(startCode)-1, false) {
+			// overflow of the code -> stop adding further mappings
+			break
+		}
 	}
 }
 
 func (p *Parser) addMappingFrombfrange(cmap *CMap, startCode []byte, values int,
-	tokenBytes []byte) {
+	tokenBytes []byte, counter *mappingCounter) {
 	for i := 0; i < values; i++ {
+		if !countMapping(counter) {
+			break
+		}
 		cmap.addCharMapping(startCode, createStringFromBytes(tokenBytes))
 		if !increment(tokenBytes, len(tokenBytes)-1, p.strictMode) {
 			// overflow detected -> stop adding further mappings
 			break
 		}
-		increment(startCode, len(startCode)-1, false)
+		if !increment(startCode, len(startCode)-1, false) {
+			// overflow of the code -> stop adding further mappings
+			break
+		}
+	}
+}
+
+// countMapping counts one more mapping created from a bfrange entry, and says
+// whether there was room for it.
+func countMapping(counter *mappingCounter) bool {
+	if counter.count >= maxBfrangeMappings {
+		warnLimitReached(counter, fmt.Sprintf("more than %d mappings in bfrange entries, the remaining ones are ignored",
+			maxBfrangeMappings))
+		return false
+	}
+	counter.count++
+	return true
+}
+
+// warnLimitReached logs that a limit was reached, the first time only.
+func warnLimitReached(counter *mappingCounter, message string) {
+	if !counter.limitReported {
+		counter.limitReported = true
+		slog.Warn(message)
 	}
 }
 
@@ -785,25 +840,32 @@ func increment(data []byte, position int, useStrictMode bool) bool {
 	if position < 0 {
 		return false
 	}
-	if position > 0 && data[position] == 255 {
+	if data[position] == 255 {
 		// PDFBOX-4661: avoid overflow of the last byte, all following values
 		// are undefined
 		// PDFBOX-5090: strict mode has to be used for CMaps within pdfs
-		if useStrictMode {
+		// an overflow of the first byte exhausts all values, also in non strict mode
+		if useStrictMode || position == 0 {
 			return false
 		}
 		data[position] = 0
-		increment(data, position-1, useStrictMode)
-	} else {
-		data[position] = data[position] + 1
+		return increment(data, position-1, useStrictMode)
 	}
+	data[position] = data[position] + 1
 	return true
 }
 
-func createStringFromBytes(b []byte) string {
+// createStringFromBytes answers the Unicode characters a mapping's value
+// stands for, and nil, which is Java's null, for a value of no bytes: that is
+// what getMapping answers for it.
+func createStringFromBytes(b []byte) *string {
 	if len(b) <= 2 {
-		value, _ := GetMapping(b)
-		return value
+		value, found := GetMapping(b)
+		if !found {
+			return nil
+		}
+		return &value
 	}
-	return decodeUTF16BE(b)
+	value := decodeUTF16BE(b)
+	return &value
 }

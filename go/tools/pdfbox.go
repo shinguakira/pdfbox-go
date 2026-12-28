@@ -34,7 +34,7 @@ func Subcommands() []Subcommand {
 		{"decrypt", func() Command { return NewDecrypt() }},
 		{"encrypt", func() Command { return NewEncrypt() }},
 		{"decode", func() Command { return NewWriteDecodedDoc() }},
-		{"fromimage", func() Command { return NewImageToPDF() }},
+		{"decompress", func() Command { return NewDecompressObjectstreams() }},
 		{"export:images", func() Command { return NewExtractImages() }},
 		{"export:xmp", func() Command { return NewExtractXMP() }},
 		{"export:text", func() Command { return NewExtractText() }},
@@ -43,10 +43,11 @@ func Subcommands() []Subcommand {
 		{"import:fdf", func() Command { return NewImportFDF() }},
 		{"import:xfdf", func() Command { return NewImportXFDF() }},
 		{"overlay", func() Command { return NewOverlayPDF() }},
+		{"render", func() Command { return NewPDFToImage() }},
 		{"merge", func() Command { return NewPDFMerger() }},
 		{"split", func() Command { return NewPDFSplit() }},
+		{"fromimage", func() Command { return NewImageToPDF() }},
 		{"fromtext", func() Command { return NewTextToPDF() }},
-		{"render", func() Command { return NewPDFToImage() }},
 		{"version", func() Command { return NewVersion() }},
 	}
 }

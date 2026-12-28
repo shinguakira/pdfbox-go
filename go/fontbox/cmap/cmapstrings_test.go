@@ -1,8 +1,10 @@
 package cmap
 
 import (
+	"encoding/hex"
 	"reflect"
 	"testing"
+	"unicode/utf16"
 )
 
 // Port of org.apache.fontbox.cmap.CMapStringsTest.
@@ -156,5 +158,63 @@ func TestGetIndexValues(t *testing.T) {
 	}
 	if _, ok := GetIndexValue([]byte{0, 0, 0}); ok {
 		t.Error("a three-byte code was cached")
+	}
+}
+
+// TestDecodeUTF16BEMalformedInput is not in CMapStringsTest.java. Java builds
+// the strings of a CMap with new String(bytes, StandardCharsets.UTF_16BE), which
+// puts U+FFFD where the input is malformed, and does so in a way that
+// utf16.Decode does not:
+//
+//   - a byte that has no partner, the last of an odd number, is one U+FFFD;
+//   - a high surrogate that is not followed by a low surrogate takes the unit
+//     after it along, and the two make one U+FFFD;
+//   - a high surrogate with nothing, or one byte, after it makes one U+FFFD.
+//
+// The expected values are what Java answers, read by running it. U+FFFE is
+// left out: the JDKs differ on it, Java 11 turns it into U+FFFD and Java 17
+// keeps it, and the port keeps it.
+func TestDecodeUTF16BEMalformedInput(t *testing.T) {
+	cases := []struct {
+		bytes string // hex
+		want  []uint16
+		why   string
+	}{
+		{"", nil, "nothing in, nothing out"},
+		{"41", []uint16{0xFFFD}, "one byte is half a unit"},
+		{"0041", []uint16{0x41}, ""},
+		{"00410042", []uint16{0x41, 0x42}, ""},
+		{"004142", []uint16{0x41, 0xFFFD}, "the odd byte at the end"},
+		{"0041004200", []uint16{0x41, 0x42, 0xFFFD}, "the odd byte at the end"},
+		{"0000", []uint16{0}, ""},
+		{"FFFF", []uint16{0xFFFF}, "U+FFFF is kept"},
+		{"FEFF0041", []uint16{0xFEFF, 0x41}, "a byte order mark is kept"},
+		{"D800", []uint16{0xFFFD}, "a high surrogate alone"},
+		{"DBFF", []uint16{0xFFFD}, "a high surrogate alone"},
+		{"DC00", []uint16{0xFFFD}, "a low surrogate alone"},
+		{"DFFF", []uint16{0xFFFD}, "a low surrogate alone"},
+		{"D83DDE00", []uint16{0xD83D, 0xDE00}, "a pair"},
+		{"D83DDE00D83DDE00", []uint16{0xD83D, 0xDE00, 0xD83D, 0xDE00}, "two pairs"},
+		{"0041D800DC00", []uint16{0x41, 0xD800, 0xDC00}, "a pair after a character"},
+		{"D83DDE0041", []uint16{0xD83D, 0xDE00, 0xFFFD}, "a pair and an odd byte"},
+		{"D83D0041", []uint16{0xFFFD}, "a high surrogate takes the unit after it along"},
+		{"D83D00410042", []uint16{0xFFFD, 0x42}, "a high surrogate takes the unit after it along"},
+		{"0041D83D0042", []uint16{0x41, 0xFFFD}, "a high surrogate takes the unit after it along"},
+		{"D83DD83DDE00", []uint16{0xFFFD, 0xFFFD}, "the second high surrogate is taken, the low one is alone"},
+		{"D800D800DC00", []uint16{0xFFFD, 0xFFFD}, "the second high surrogate is taken, the low one is alone"},
+		{"DE00D83D", []uint16{0xFFFD, 0xFFFD}, "a low surrogate, then a high one at the end"},
+		{"DE00DE00", []uint16{0xFFFD, 0xFFFD}, "two low surrogates"},
+		{"0041D83D", []uint16{0x41, 0xFFFD}, "a high surrogate at the end"},
+		{"D83D00", []uint16{0xFFFD}, "a high surrogate and one byte at the end"},
+	}
+	for _, c := range cases {
+		code, err := hex.DecodeString(c.bytes)
+		if err != nil {
+			t.Fatalf("bad test data %q: %v", c.bytes, err)
+		}
+		want := string(utf16.Decode(c.want))
+		if got := decodeUTF16BE(code); got != want {
+			t.Errorf("decodeUTF16BE(%s) = %U, want %U -- %s", c.bytes, []rune(got), []rune(want), c.why)
+		}
 	}
 }

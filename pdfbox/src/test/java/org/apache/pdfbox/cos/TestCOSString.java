@@ -28,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 import org.apache.pdfbox.pdfwriter.COSWriter;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -150,6 +151,14 @@ class TestCOSString extends TestCOSBase
         testStr = "Line1\nLine2\nLine3\n";
         COSString lineFeedString = new COSString(testStr);
         assertEquals(testStr, lineFeedString.getString());
+
+        assertEquals("x0", COSString.parseHex("7830").getString());
+        assertEquals("x0", COSString.parseHex(" 7830 ").getString());
+        assertEquals("x0", COSString.parseHex("  7830  ").getString());
+        assertEquals("x0", COSString.parseHex("783").getString());
+        assertEquals("x0", COSString.parseHex(" 783").getString());
+        assertEquals("x0", COSString.parseHex("  783").getString());
+        assertEquals("x0", COSString.parseHex("   783").getString());
     }
 
     /**
@@ -159,7 +168,7 @@ class TestCOSString extends TestCOSBase
     void testGetBytes()
     {
         COSString str = new COSString(ESC_CHAR_STRING);
-        testByteArrays(ESC_CHAR_STRING.getBytes(), str.getBytes());
+        assertArrayEquals(ESC_CHAR_STRING.getBytes(), str.getBytes());
     }
 
     /**

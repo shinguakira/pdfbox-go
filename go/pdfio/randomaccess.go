@@ -67,12 +67,10 @@ func SeekTo(r io.Seeker, position int64) error {
 
 // Available returns an estimate of the number of bytes that can still be read.
 //
-// Java is `(int) Math.min(length() - getPosition(), Integer.MAX_VALUE)`, which
-// bounds the value above and does nothing at all below: a source whose position
-// has been put past its length answered a negative count, and a
-// RandomAccessReadView reaches that shape through an ordinary seek. The lower
-// bound is the one RandomAccessInputStream.available already has. See
-// migration/JAVA-BUGS.md 68.
+// Java is `(int) Math.max(0, Math.min(length() - getPosition(), Integer.MAX_VALUE))`
+// since PDFBOX-6321. It had no lower bound before: a source whose position had
+// been put past its length answered a negative count, and a
+// RandomAccessReadView reaches that shape through an ordinary seek.
 func Available(r RandomAccessRead) (int, error) {
 	if own, overrides := r.(availabler); overrides {
 		return own.Available()
@@ -85,14 +83,7 @@ func Available(r RandomAccessRead) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	remaining := length - position
-	if remaining > math.MaxInt32 {
-		remaining = math.MaxInt32
-	}
-	if remaining < 0 {
-		remaining = 0
-	}
-	return int(int32(remaining)), nil
+	return int(max(0, min(length-position, math.MaxInt32))), nil
 }
 
 // Peek returns the next byte without advancing the cursor. It reports io.EOF at

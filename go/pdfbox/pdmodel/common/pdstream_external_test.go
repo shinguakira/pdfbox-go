@@ -23,18 +23,6 @@ import (
 // commonFixture is the directory the two embedded file PDFs live in.
 const commonFixture = "../../../../pdfbox/src/test/resources/org/apache/pdfbox/pdmodel/common/"
 
-// dctStopFilters is the stop filter list all three PDStreamTest cases build.
-//
-// Java fills it with COSName.DCT_DECODE.toString(), which is
-// "COSName{DCTDecode}", and createInputStream compares each filter's getName(),
-// which is "DCTDecode". The two never match, so the stop list is inert -- a
-// defect in the Java test, not in PDStream, and the Go test is what a fix
-// branch can change. The names are what every caller in the main tree passes,
-// PDInlineImage and SampledImageReader alike. See migration/JAVA-BUGS.md 46.
-func dctStopFilters() []string {
-	return []string{cos.DCTDecode.Name(), cos.DCT.Name()}
-}
-
 // TestCreateInputStreamNullFilters is PDStreamTest.testCreateInputStreamNullFilters,
 // the test for a null filter list (PDFBOX-2948).
 func TestCreateInputStreamNullFilters(t *testing.T) {
@@ -48,7 +36,11 @@ func TestCreateInputStreamNullFilters(t *testing.T) {
 	if got := pdStream.Filters(); len(got) != 0 {
 		t.Errorf("Filters() = %v, want none", got)
 	}
-	read, err := pdStream.CreateInputStreamStopping(dctStopFilters())
+	var stopFilters []string
+	stopFilters = append(stopFilters, cos.DCTDecode.Name())
+	stopFilters = append(stopFilters, cos.DCT.Name())
+
+	read, err := pdStream.CreateInputStreamStopping(stopFilters)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +60,11 @@ func TestCreateInputStreamEmptyFilters(t *testing.T) {
 	if got := len(pdStream.Filters()); got != 0 {
 		t.Errorf("Filters() = %d, want 0", got)
 	}
-	read, err := pdStream.CreateInputStreamStopping(dctStopFilters())
+	var stopFilters []string
+	stopFilters = append(stopFilters, cos.DCTDecode.Name())
+	stopFilters = append(stopFilters, cos.DCT.Name())
+
+	read, err := pdStream.CreateInputStreamStopping(stopFilters)
 	if err != nil {
 		t.Fatal(err)
 	}

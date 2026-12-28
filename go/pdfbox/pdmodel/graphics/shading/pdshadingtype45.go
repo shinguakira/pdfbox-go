@@ -124,10 +124,12 @@ func (s *pdTriangleBasedShadingType) SetDecodeValues(decodeValues *cos.Array) {
 }
 
 // DecodeForParameter returns the decode range of one parameter, or nil where
-// the /Decode array is too short to hold it.
+// the /Decode array is too short to hold it. A range takes two entries, so an
+// array of odd length does not hold the one its last entry would start:
+// PDFBOX-6333.
 func (s *pdTriangleBasedShadingType) DecodeForParameter(paramNum int) *common.PDRange {
 	decodeValues := s.decodeValues()
-	if decodeValues != nil && decodeValues.Size() >= paramNum*2+1 {
+	if decodeValues != nil && decodeValues.Size() >= paramNum*2+2 {
 		return common.NewPDRangeOfIndex(decodeValues, paramNum)
 	}
 	return nil

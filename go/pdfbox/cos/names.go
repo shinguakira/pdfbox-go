@@ -63,8 +63,8 @@ var (
 	BBox                 = GetPDFName("BBox")
 	BC                   = GetPDFName("BC")
 	BE                   = GetPDFName("BE")
-	// JAVA-BUGS 35: Java writes "BEAD"; PDF 32000-1:2008 table 30 spells the
-	// thread bead type /Bead, and PDF names are case-sensitive.
+	// Java wrote "BEAD" until PDFBOX-6321; PDF 32000-1:2008 table 30 spells
+	// the thread bead type /Bead, and PDF names are case-sensitive.
 	Bead                      = GetPDFName("Bead")
 	Before                    = GetPDFName("Before")
 	BG                        = GetPDFName("BG")

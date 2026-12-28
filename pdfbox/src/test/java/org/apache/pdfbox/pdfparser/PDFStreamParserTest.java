@@ -19,6 +19,9 @@ import java.io.IOException;
 import java.util.List;
 import org.apache.pdfbox.contentstream.operator.Operator;
 import org.apache.pdfbox.contentstream.operator.OperatorName;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -65,6 +68,10 @@ class PDFStreamParserTest
         testInlineImage2ops("ID\n12345EI                               Q", "12345", "Q");
         testInlineImage2ops("ID\n12345EI                               EMC", "12345", "EMC");
 
+        testInlineImage1op("ID\n12EI5", "12EI5");
+        testInlineImage1op("ID\n12EI5E", "12EI5E");
+        testInlineImage1op("ID\n12EI5EQ", "12EI5EQ");
+        testInlineImage1op("ID\n12EI5I", "12EI5I");
         testInlineImage1op("ID\n12EI5EI", "12EI5");
         testInlineImage1op("ID\n12EI5EI ", "12EI5");
         testInlineImage1op("ID\n12EI5EIQEI", "12EI5EIQ");
@@ -88,6 +95,31 @@ class PDFStreamParserTest
         testInlineImage2ops("ID\n12EI5EI        Q   ", "12EI5", "Q");
         testInlineImage2ops("ID\n12EI5EI         Q   ", "12EI5", "Q");
         testInlineImage2ops("ID\n12EI5EI          Q   ", "12EI5", "Q");
+    }
+
+    /**
+     * PDFBOX-6412: Test EI at the end of a partial content stream.
+     *
+     * @throws IOException 
+     */
+    @Test
+    void testPDFBox6412() throws IOException
+    {
+        try (PDDocument doc = new PDDocument())
+        {
+            PDPage page = new PDPage();
+            try (PDPageContentStream cs1 = new PDPageContentStream(doc, page))
+            {
+                cs1.appendRawCommands("BI\n/W 90 /H 20 /BPC 1 /CS /G ID\n12345EI");
+            }
+            new PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, false).close();
+            PDFStreamParser parser = new PDFStreamParser(page);
+            List<Object> list = parser.parse();
+            assertEquals(1, list.size());
+            Operator op = (Operator) list.get(0);
+            assertEquals(4, op.getImageParameters().size());
+            assertEquals(5, op.getImageData().length);
+        }
     }
 
     /**

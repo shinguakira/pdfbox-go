@@ -147,6 +147,9 @@ public class PDDocument implements Closeable
     // Signature interface
     private SignatureInterface signInterface;
 
+    // signature added with addSignature()
+    private PDSignature addedSignature;
+
     // helper class used to create external signature
     private SigningSupport signingSupport;
 
@@ -340,6 +343,7 @@ public class PDDocument implements Closeable
         sigObject.setByteRange(RESERVE_BYTE_RANGE);
 
         signInterface = signatureInterface;
+        addedSignature = sigObject;
 
         // Create SignatureForm for signature and append it to the document
 
@@ -1105,6 +1109,8 @@ public class PDDocument implements Closeable
             throw new IllegalStateException("document was not loaded from a file or a stream");
         }
         COSWriter writer = new COSWriter(output, pdfSource);
+        writer.setSignatureDictionary(
+                addedSignature != null ? addedSignature.getCOSObject() : null);
         writer.write(this, signInterface);
     }
 
@@ -1142,6 +1148,8 @@ public class PDDocument implements Closeable
             throw new IllegalStateException("document was not loaded from a file or a stream");
         }
         COSWriter writer = new COSWriter(output, pdfSource, objectsToWrite);
+        writer.setSignatureDictionary(
+                addedSignature != null ? addedSignature.getCOSObject() : null);
         writer.write(this, signInterface);
     }
 
@@ -1179,8 +1187,8 @@ public class PDDocument implements Closeable
      * never</b></i> point to the source file or that one will be harmed!
      * @return instance to be used for external signing and setting CMS signature
      * @throws IOException if the output could not be written
-     * @throws IllegalStateException if the document was not loaded from a file or a stream or signature options were
-     * not set.
+     * @throws IllegalStateException if the document was not loaded from a file or a stream or no signature was added
+     * with {@link #addSignature(PDSignature)}.
      */
     public ExternalSigningSupport saveIncrementalForExternalSigning(OutputStream output) throws IOException
     {
@@ -1189,30 +1197,20 @@ public class PDDocument implements Closeable
         {
             throw new IllegalStateException("document was not loaded from a file or a stream");
         }
-        // PDFBOX-3978: getLastSignatureDictionary() not helpful if signing into a template
-        // that is not the last signature. So give higher priority to signature with update flag.
-        PDSignature foundSignature = null;
-        for (PDSignature sig : getSignatureDictionaries())
+        if (addedSignature == null)
         {
-            foundSignature = sig;
-            if (sig.getCOSObject().isNeedToBeUpdated())
-            {
-                break;
-            }
+            throw new IllegalStateException(
+                    "addSignature() must be called before saveIncrementalForExternalSigning()");
         }
-
-        if (foundSignature == null)
-        {
-            throw new IllegalStateException("document does not contain signature fields");
-        }
-
-        int[] byteRange = foundSignature.getByteRange();
+        int[] byteRange = addedSignature.getByteRange();
         if (!Arrays.equals(byteRange, RESERVE_BYTE_RANGE))
         {
             throw new IllegalStateException("signature reserve byte range has been changed "
                     + "after addSignature(), please set the byte range that existed after addSignature()");
         }
         COSWriter writer = new COSWriter(output, pdfSource);
+        writer.setSignatureDictionary(
+                addedSignature != null ? addedSignature.getCOSObject() : null);
         writer.write(this);
         signingSupport = new SigningSupport(writer);
         return signingSupport;

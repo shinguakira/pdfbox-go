@@ -335,13 +335,12 @@ func subsetTag(gidToCid map[int]int) string {
 	// hash might be negative due to an overflow if the map contains lots of
 	// values.
 	//
-	// Java writes Math.abs(int), which answers Integer.MIN_VALUE unchanged for
-	// that one input -- and the loop below then indexed BASE25 with a negative
-	// remainder. Widen before negating, which is Math.abs((long) hashCode())
-	// and has no such input; the long is already there in the Java, only the
-	// cast is in the wrong place. Every hash but that one answers the same tag
-	// either way, which matters because the tag becomes part of the font's
-	// name in the file. See migration/JAVA-BUGS.md 74.
+	// Java widens before negating since PDFBOX-6321: Math.abs((long) hashCode()).
+	// It wrote Math.abs(int) before, which answers Integer.MIN_VALUE unchanged
+	// for that one input -- and the loop below then indexed BASE25 with a
+	// negative remainder. Every hash but that one answers the same tag either
+	// way, which matters because the tag becomes part of the font's name in the
+	// file.
 	num := int64(hash)
 	if num < 0 {
 		num = -num

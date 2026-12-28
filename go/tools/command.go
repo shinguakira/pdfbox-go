@@ -85,7 +85,9 @@ type mixinStandardHelpOptions struct{}
 func (mixinStandardHelpOptions) standardHelpOptions() {}
 
 // usageHelpOption is implemented by a command that declares -h/--help with
-// picocli's usageHelp = true but no version option.
+// picocli's usageHelp = true but no version option, and with the description
+// "display this help message" where the mixin says "Show this help message and
+// exit."
 type usageHelpOption interface{ usageHelpOption() }
 
 // mixinUsageHelpOption is embedded by such a command.
@@ -183,8 +185,13 @@ func Execute(command Command, args []string, out, errw io.Writer) (code int) {
 	_, wantsStandard := command.(standardHelpOptions)
 	_, wantsUsageHelp := command.(usageHelpOption)
 	if wantsStandard || wantsUsageHelp {
-		help = set.Bool("h", false, "Show this help message and exit.")
-		set.BoolVar(help, "help", false, "Show this help message and exit.")
+		helpUsage := "Show this help message and exit."
+		if !wantsStandard {
+			// the option the command declares itself has its own description
+			helpUsage = "display this help message"
+		}
+		help = set.Bool("h", false, helpUsage)
+		set.BoolVar(help, "help", false, helpUsage)
 	}
 	if wantsStandard {
 		version = set.Bool("V", false, "Print version information and exit.")

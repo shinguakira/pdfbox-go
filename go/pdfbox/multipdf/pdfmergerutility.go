@@ -30,13 +30,14 @@ import (
 
 // DocumentMergeMode is the mode to use when merging documents.
 //
-//   - OptimizeResourcesMode optimizes resource handling such as closing
-//     documents early. **Not all document elements are merged** compared to
-//     the PDFBoxLegacyMode. Currently supported are: page content and
-//     resources.
-//   - PDFBoxLegacyMode keeps all files open until the merge has been
-//     completed. This is currently necessary to merge documents containing a
-//     Structure Tree.
+//   - OptimizeResourcesMode optimizes resource handling. Not all document
+//     elements are merged compared to the PDFBoxLegacyDocumentMode. Currently
+//     supported are: page content and resources. Not supported: metadata,
+//     document information, outlines, named destinations, acroForm, page
+//     labels, structure tree (the merged document will not be tagged), viewer
+//     preferences, language.
+//   - PDFBoxLegacyDocumentMode tries to merge as many document elements as
+//     possible.
 type DocumentMergeMode int
 
 const (
@@ -69,7 +70,25 @@ const (
 	JoinFormFieldsMode
 )
 
-// PDFMergerUtility merges a list of PDF documents into one.
+// ErrNoDestination is what MergeDocuments answers where neither a destination
+// file name nor a destination stream has been set, whatever the sources are.
+//
+// Port of the IllegalStateException "Neither destination filename nor stream
+// has been set" that PDFBOX-6299 (72d53ca8b, 83bc088b0) made mergeDocuments
+// throw before it looks at the sources. Java's is unchecked; MergeDocuments
+// answers an error already, so the port's is a sentinel for errors.Is.
+var ErrNoDestination = errors.New("multipdf: neither destination file name nor stream has been set")
+
+// PDFMergerUtility merges a list of PDF documents into one. It is not safe for
+// concurrent use.
+//
+// The content of the source documents is taken over as it is, including active
+// content: the document-level JavaScript of the name dictionary, the open
+// action if the destination document has none, and the actions of pages,
+// annotations and form fields. When documents from different sources are
+// merged, the active content of one source applies to the whole merged
+// document. Remove it from a source document before merging if that isn't
+// wanted.
 type PDFMergerUtility struct {
 	sources                        []any
 	destinationFileName            string
@@ -125,25 +144,30 @@ func (m *PDFMergerUtility) SetDestinationStream(destStream io.Writer) {
 	m.destinationStream = destStream
 }
 
-// DestinationDocumentInformation returns the document information that is to be
-// set in MergeDocuments. The default is nil, which means that it is ignored.
+// DestinationDocumentInformation returns the destination document information
+// that is to be set in MergeDocuments when using PDFBoxLegacyDocumentMode. The
+// default is nil, which means that it is ignored.
 func (m *PDFMergerUtility) DestinationDocumentInformation() *pdmodel.PDDocumentInformation {
 	return m.destinationDocumentInformation
 }
 
-// SetDestinationDocumentInformation sets the document information that is to be
-// set in MergeDocuments.
+// SetDestinationDocumentInformation sets the destination document information
+// that is to be set in MergeDocuments when using PDFBoxLegacyDocumentMode. The
+// default is nil, which means that it is ignored.
 func (m *PDFMergerUtility) SetDestinationDocumentInformation(info *pdmodel.PDDocumentInformation) {
 	m.destinationDocumentInformation = info
 }
 
-// DestinationMetadata returns the metadata that is to be set in MergeDocuments.
-// The default is nil, which means that it is ignored.
+// DestinationMetadata returns the destination metadata that is to be set in
+// MergeDocuments when using PDFBoxLegacyDocumentMode. The default is nil, which
+// means that it is ignored.
 func (m *PDFMergerUtility) DestinationMetadata() *common.PDMetadata {
 	return m.destinationMetadata
 }
 
-// SetDestinationMetadata sets the metadata that is to be set in MergeDocuments.
+// SetDestinationMetadata sets the destination metadata that is to be set in
+// MergeDocuments when using PDFBoxLegacyDocumentMode. The default is nil, which
+// means that it is ignored.
 func (m *PDFMergerUtility) SetDestinationMetadata(meta *common.PDMetadata) {
 	m.destinationMetadata = meta
 }
@@ -151,11 +175,12 @@ func (m *PDFMergerUtility) SetDestinationMetadata(meta *common.PDMetadata) {
 // AddSourceFile adds a source file to the list of files to merge.
 //
 // Port of addSource(String) and addSource(File), which are the same method
-// twice: Java's first wraps the name in a File and calls the second, and
-// neither of them checks anything despite the `throws FileNotFoundException`.
-func (m *PDFMergerUtility) AddSourceFile(source string) error {
+// twice: Java's first wraps the name in a File and calls the second. Neither
+// looks at the file, which is opened by MergeDocuments, and neither declares an
+// exception since PDFBOX-5660 (9ce4aeccb) took the `throws FileNotFoundException`
+// off them that never could be thrown, so there is no error here.
+func (m *PDFMergerUtility) AddSourceFile(source string) {
 	m.sources = append(m.sources, source)
-	return nil
 }
 
 // AddSource adds a source to the list of documents to merge.
@@ -187,9 +212,19 @@ func (m *PDFMergerUtility) MergeDocuments() error {
 
 // MergeDocumentsOfParameters is the same with the compression given.
 //
+// It answers ErrNoDestination if neither a destination file name nor a
+// destination stream has been set, and merges nothing, and writes nothing, if
+// there are no sources.
+//
 // Port of mergeDocuments(StreamCacheCreateFunction, CompressParameters).
 func (m *PDFMergerUtility) MergeDocumentsOfParameters(
 	compressParameters *compress.Parameters) error {
+	if m.destinationFileName == "" && m.destinationStream == nil {
+		return ErrNoDestination
+	}
+	if len(m.sources) == 0 {
+		return nil
+	}
 	switch m.documentMergeMode {
 	case PDFBoxLegacyDocumentMode:
 		return m.legacyMergeDocuments(compressParameters)
@@ -208,24 +243,33 @@ func (m *PDFMergerUtility) optimizedMergeDocuments(
 
 	cloner := NewPDFCloneUtility(destinationDoc)
 	destinationPageTree := destinationDoc.Pages() // cache PageTree
+	maxVersion := destinationDoc.Version()
 	for _, sourceObject := range m.sources {
-		if err := m.optimizedMergeSource(cloner, destinationPageTree, sourceObject); err != nil {
+		if err := m.optimizedMergeSource(cloner, destinationPageTree, sourceObject,
+			&maxVersion); err != nil {
 			return err
 		}
+	}
+	// use the highest version number for the resulting pdf, as AppendDocument
+	// does
+	if maxVersion > destinationDoc.Version() {
+		destinationDoc.SetVersion(maxVersion)
 	}
 	return m.saveDestination(destinationDoc, compressParameters)
 }
 
 // optimizedMergeSource is the body of the loop, which Java wraps in a try with
-// a finally that closes the source document however it leaves.
+// a finally that closes the source document however it leaves. The version of
+// the source is taken into maxVersion as soon as the source is loaded.
 func (m *PDFMergerUtility) optimizedMergeSource(cloner *PDFCloneUtility,
-	destinationPageTree *pdmodel.PDPageTree, sourceObject any) error {
+	destinationPageTree *pdmodel.PDPageTree, sourceObject any, maxVersion *float32) error {
 	sourceDoc, err := loadSource(sourceObject)
 	if err != nil {
 		return err
 	}
 	defer closeQuietly(sourceDoc)
 
+	*maxVersion = max(*maxVersion, sourceDoc.Version())
 	for page := range sourceDoc.Pages().All {
 		clonedPage, err := cloner.CloneDictionaryForNewDocument(page.Dictionary())
 		if err != nil {
@@ -247,14 +291,6 @@ func (m *PDFMergerUtility) optimizedMergeSource(cloner *PDFCloneUtility,
 // merge is done.
 func (m *PDFMergerUtility) legacyMergeDocuments(
 	compressParameters *compress.Parameters) error {
-	if len(m.sources) == 0 {
-		return nil
-	}
-	// Make sure that:
-	// - first Exception is kept
-	// - all PDDocuments are closed
-	// - all FileInputStreams are closed
-	// - there's a way to see which errors occurred
 	destinationDoc := pdmodel.NewPDDocument()
 	defer destinationDoc.Close()
 
@@ -366,7 +402,7 @@ func (m *PDFMergerUtility) AppendDocument(destinationDoc, source *pdmodel.PDDocu
 		return err
 	}
 	mergePageMode(destCatalog, srcCatalog)
-	if err := mergePageLabels(cloner, destinationDoc, destCatalog, srcCatalog); err != nil {
+	if err := mergePageLabels(cloner, source, destinationDoc, destCatalog, srcCatalog); err != nil {
 		return err
 	}
 	if err := mergeMetadata(cloner, destinationDoc, destCatalog, srcCatalog); err != nil {
@@ -383,11 +419,11 @@ func (m *PDFMergerUtility) AppendDocument(destinationDoc, source *pdmodel.PDDocu
 
 // mergeThreads is Java's /Threads block.
 //
-// Java reads the *destination* catalog for the array it clones as well as for
-// the one it merges into, so the source's threads were never merged and the
-// destination's were cloned into themselves -- doubling every merge. The
-// clone is of the source, like every other block here. See
-// migration/JAVA-BUGS.md 82.
+// Java clones the *source* catalog's array since PDFBOX-6295, like every other
+// block here. It read the *destination* catalog for the array it cloned as well
+// as for the one it merged into before, so the source's threads were never
+// merged and the destination's were cloned into themselves -- doubling every
+// merge.
 func mergeThreads(cloner *PDFCloneUtility, destCatalog,
 	srcCatalog *pdmodel.PDDocumentCatalog) error {
 	destDictionary := destCatalog.COSObject().(*cos.Dictionary)
@@ -434,6 +470,10 @@ func mergeNames(cloner *PDFCloneUtility, destCatalog, srcCatalog *pdmodel.PDDocu
 			return err
 		}
 	}
+	// PDFBOX-6299: the destination may have got its /Names just now, with the
+	// clone, and the /IDTree that is to be removed may be in it.
+	destNames = destCatalog.Names()
+
 	if destNames != nil && destNames.COSObject().(*cos.Dictionary).ContainsKey(cos.IDTree) {
 		// found in 001031.pdf from PDFBOX-4417 and doesn't belong there
 		destNames.COSObject().(*cos.Dictionary).RemoveItem(cos.IDTree)
@@ -510,13 +550,17 @@ func mergeOutline(cloner *PDFCloneUtility, destCatalog, srcCatalog *pdmodel.PDDo
 // mergePageMode is Java's /PageMode block: the destination takes the source's
 // page mode where it has none of its own.
 //
-// Java asks whether the destination's page mode is null, and `getPageMode`
-// answers USE_NONE for a document with no /PageMode and never null, so its
-// branch is dead and a merge into an empty destination -- which is what
-// `pdfbox merge` starts with -- loses the source's page mode. The question is
-// whether the entry is there. The source is asked the same way, so a source
-// with no /PageMode writes none rather than a UseNone that says nothing. See
-// migration/JAVA-BUGS.md 84.
+// Java compares the destination's page mode with USE_NONE since PDFBOX-6321, and
+// takes the source's unless that is USE_NONE too. It asked whether the
+// destination's page mode was null before, and `getPageMode` answers USE_NONE
+// for a document with no /PageMode and never null, so its branch was dead and a
+// merge into an empty destination -- which is what `pdfbox merge` starts with
+// -- lost the source's page mode.
+//
+// This differs from Java: the question here is whether the entry is there, for
+// the destination and for the source alike. A destination with an explicit
+// /UseNone keeps it, where Java takes the source's mode over it, and a source
+// with an explicit /UseNone writes it, where Java writes nothing.
 func mergePageMode(destCatalog, srcCatalog *pdmodel.PDDocumentCatalog) {
 	if destCatalog.COSObject().(*cos.Dictionary).ContainsKey(cos.PageMode) {
 		return
@@ -528,49 +572,50 @@ func mergePageMode(destCatalog, srcCatalog *pdmodel.PDDocumentCatalog) {
 }
 
 // mergePageLabels is Java's /PageLabels block.
-func mergePageLabels(cloner *PDFCloneUtility, destinationDoc *pdmodel.PDDocument,
+//
+// Both sides are read as page labels, and a side that has none gets the
+// mandatory range at key 0 the constructor seeds, so that the two documents
+// don't influence each other: the source's without labels is numbered from 1
+// (PDFBOX-6300), and so is the destination's, which the source's ranges then
+// follow (PDFBOX-6277). Each range of the source is cloned and put in at its
+// index plus the number of pages the destination had.
+func mergePageLabels(cloner *PDFCloneUtility, srcDoc, dstDoc *pdmodel.PDDocument,
 	destCatalog, srcCatalog *pdmodel.PDDocumentCatalog) error {
-	srcLabels := srcCatalog.COSObject().(*cos.Dictionary).GetCOSDictionary(cos.PageLabels)
-	if srcLabels == nil {
+	srcPageLabels, err := srcCatalog.PageLabels()
+	if err != nil {
+		return err
+	}
+	dstPageLabels, err := destCatalog.PageLabels()
+	if err != nil {
+		return err
+	}
+	if srcPageLabels == nil && dstPageLabels == nil {
 		return nil
 	}
-	destPageCount := destinationDoc.NumberOfPages()
-	var destNums *cos.Array
-	destDictionary := destCatalog.COSObject().(*cos.Dictionary)
-	destLabels := destDictionary.GetCOSDictionary(cos.PageLabels)
-	if destLabels == nil {
-		destLabels = cos.NewDictionary()
-		destNums = cos.NewArray()
-		destLabels.SetItem(cos.Nums, destNums)
-		destDictionary.SetItem(cos.PageLabels, destLabels)
-	} else {
-		destNums = destLabels.GetCOSArray(cos.Nums)
+	// Set default entries so that the documents don't influence each other, and
+	// that there is always a range at key 0 (seeded by the constructor).
+	if srcPageLabels == nil {
+		// PDFBOX-6300: create a mandatory 0 entry
+		srcPageLabels = common.NewPDPageLabels(srcDoc)
 	}
-	srcNums := srcLabels.GetCOSArray(cos.Nums)
-	if srcNums == nil {
-		return nil
+	if dstPageLabels == nil {
+		// PDFBOX-6277: create a mandatory 0 entry
+		dstPageLabels = common.NewPDPageLabels(dstDoc)
 	}
-	startSize := destNums.Size()
-	for i := 0; i < srcNums.Size(); i += 2 {
-		base := srcNums.GetObject(i)
-		labelIndex, isNumber := base.(cos.Number)
-		if !isNumber {
-			slog.Error("page labels ignored, index should be a number",
-				"index", i, "value", base)
-			// remove what we added
-			for destNums.Size() > startSize {
-				destNums.RemoveAt(startSize)
-			}
-			break
+	destPageCount := dstDoc.NumberOfPages()
+	for _, index := range srcPageLabels.PageIndices() {
+		pageLabelRange := srcPageLabels.PageLabelRange(index)
+		if pageLabelRange == nil {
+			slog.Warn("page label range ignored, null", "index", index)
+			continue
 		}
-		labelIndexValue := int64(labelIndex.IntValue())
-		destNums.Add(cos.GetInteger(labelIndexValue + int64(destPageCount)))
-		cloned, err := cloner.CloneForNewDocument(srcNums.GetObject(i + 1))
+		clone, err := cloner.CloneDictionaryForNewDocument(pageLabelRange.Dictionary())
 		if err != nil {
 			return err
 		}
-		destNums.Add(cloned)
+		dstPageLabels.SetLabelItem(index+destPageCount, common.NewPDPageLabelRangeOf(clone))
 	}
+	destCatalog.SetPageLabels(dstPageLabels)
 	return nil
 }
 

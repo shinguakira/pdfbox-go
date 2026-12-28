@@ -26,8 +26,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.net.URI;
-import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -35,12 +33,12 @@ import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.cos.COSArray;
 import org.apache.pdfbox.cos.COSDictionary;
 import org.apache.pdfbox.cos.COSName;
-import org.apache.pdfbox.io.RandomAccessReadBuffer;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationWidget;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceEntry;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import org.junit.jupiter.api.Test;
 
@@ -360,15 +358,12 @@ class TestRadioButtons
      * PDFBOX-5831 Numeric value for Opt entry
      * 
      * @throws IOException
-     * @throws URISyntaxException
      */
     @Test
-    void testPDFBox5831NumericValueForOpt() throws IOException, URISyntaxException
+    void testPDFBox5831NumericValueForOpt() throws IOException
     {
-        String sourceUrl = "https://issues.apache.org/jira/secure/attachment/13069137/AU_Erklaerung_final.pdf";
-
         try (PDDocument testPdf = Loader.loadPDF(
-                RandomAccessReadBuffer.createBufferFromStream(new URI(sourceUrl).toURL().openStream())))
+                new File("target/pdfs", "PDFBOX-5831-AU_Erklaerung_final.pdf")))
         {
             PDAcroForm acroForm = testPdf.getDocumentCatalog().getAcroForm();
             PDRadioButton field = (PDRadioButton) acroForm.getField("Formular1[0].Seite1[0].TF_P[0].Optionsfeldliste[0]");
@@ -407,10 +402,7 @@ class TestRadioButtons
     void testPDFBox6178NonAsciiRadioButtonValue() throws IOException
     {
         File pdfFile = new File("target/pdfs/PDFBOX-6178.pdf");
-        if (!pdfFile.exists())
-        {
-            return;  // Skip test if PDF not available
-        }
+        assumeTrue(pdfFile.exists()); // Skip test if PDF not available
 
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
 

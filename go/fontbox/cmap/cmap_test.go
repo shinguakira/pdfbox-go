@@ -10,11 +10,15 @@ import (
 
 // Port of org.apache.fontbox.cmap.TestCMap.
 
+// unicodeString is a Unicode value for addCharMapping, which takes a pointer
+// because Java's is a String that may be null.
+func unicodeString(s string) *string { return &s }
+
 // TestLookup checks whether the mapping is working correct.
 func TestLookup(t *testing.T) {
 	bs := []byte{200}
 	cMap := newCMap()
-	cMap.addCharMapping(bs, "a")
+	cMap.addCharMapping(bs, unicodeString("a"))
 	if got, _ := cMap.ToUnicodeBytes(bs); got != "a" {
 		t.Errorf("ToUnicode(%v) = %q, want %q", bs, got, "a")
 	}

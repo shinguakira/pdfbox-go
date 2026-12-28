@@ -79,10 +79,9 @@ func (ASCIIHex) Decode(w io.Writer, r io.Reader, parameters *cos.Dictionary,
 			break
 		}
 
-		// Java logs the byte and then multiplies its table entry, -1, so a bad
-		// first digit takes 16 off the value. Read as zero here, which is what
-		// this method already does for a second digit it does not have. See
-		// migration/JAVA-BUGS.md 30.
+		// A digit that is not hexadecimal is read as zero, as Java does since
+		// PDFBOX-6321. It multiplied the table's -1 before, so a bad first digit
+		// took 16 off the value.
 		firstNibble := reverseHex[firstByte]
 		if firstNibble == -1 {
 			slog.Error("filter: invalid hex", "int", firstByte,

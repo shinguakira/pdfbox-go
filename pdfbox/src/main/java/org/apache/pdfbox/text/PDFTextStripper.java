@@ -33,11 +33,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
-import java.util.SortedMap;
-import java.util.SortedSet;
 import java.util.StringTokenizer;
-import java.util.TreeMap;
-import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 import org.apache.logging.log4j.Logger;
@@ -45,6 +41,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.pdfbox.contentstream.operator.markedcontent.BeginMarkedContentSequence;
 import org.apache.pdfbox.contentstream.operator.markedcontent.BeginMarkedContentSequenceWithProperties;
 import org.apache.pdfbox.contentstream.operator.markedcontent.EndMarkedContentSequence;
+import org.apache.pdfbox.cos.COSArray;
 import org.apache.pdfbox.cos.COSDictionary;
 import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -157,6 +154,9 @@ public class PDFTextStripper extends LegacyPDFStreamEngine
 
     private List<PDRectangle> beadRectangles = null;
 
+    // each glyph is tested against the beads of its page, so their number must be limited
+    private static final int MAX_BEADS_PER_PAGE = 1000;
+
     // use a stack so we don't get confused if another BDC within "/ActualText... BDC" block
     private final Deque<PDMarkedContent> currentMarkedContents = new ArrayDeque<>();
     // to replace the unicode of the first TextPosition and empty the others
@@ -181,7 +181,7 @@ public class PDFTextStripper extends LegacyPDFStreamEngine
      */
     protected ArrayList<List<TextPosition>> charactersByArticle = new ArrayList<>();
 
-    private final Map<String, TreeMap<Float, TreeSet<Float>>> characterListMapping = new HashMap<>();
+    private final OverlappingTextFilter overlappingTextFilter = new OverlappingTextFilter();
 
     protected PDDocument document;
     protected Writer output;
@@ -226,7 +226,7 @@ public class PDFTextStripper extends LegacyPDFStreamEngine
         currentPageNo = 1;
         document = null;
         charactersByArticle.clear();
-        characterListMapping.clear();
+        overlappingTextFilter.clear();
     }
 
     /**
@@ -350,30 +350,28 @@ public class PDFTextStripper extends LegacyPDFStreamEngine
                 fillBeadRectangles(page);
                 numberOfArticleSections += beadRectangles.size() * 2;
             }
+            // reuse the lists of the previous page, remove the ones that aren't needed anymore
+            // and add the missing ones
             int originalSize = charactersByArticle.size();
-            charactersByArticle.ensureCapacity(numberOfArticleSections);
-            int lastIndex = Math.max(numberOfArticleSections, originalSize);
-            for (int i = 0; i < lastIndex; i++)
+            if (originalSize > numberOfArticleSections)
             {
-                if (i < originalSize)
-                {
-                    charactersByArticle.get(i).clear();
-                }
-                else
-                {
-                    if (numberOfArticleSections < originalSize)
-                    {
-                        //TODO Looks like decrement (--i) needed because next value will be ignored.
-                        // This segment is never reached in tests?!
-                        charactersByArticle.remove(i);
-                    }
-                    else
-                    {
-                        charactersByArticle.add(new ArrayList<>());
-                    }
-                }
+                charactersByArticle.subList(numberOfArticleSections, originalSize).clear();
             }
-            characterListMapping.clear();
+            for (List<TextPosition> textList : charactersByArticle)
+            {
+                textList.clear();
+            }
+            charactersByArticle.ensureCapacity(numberOfArticleSections);
+            while (charactersByArticle.size() < numberOfArticleSections)
+            {
+                charactersByArticle.add(new ArrayList<>());
+            }
+            overlappingTextFilter.clear();
+            // marked content can't span pages, so drop anything left unclosed on a previous page
+            currentMarkedContents.clear();
+            actualText = null;
+            actualTextMarkedContent = null;
+            firstActualTextPosition = false;
             super.processPage(page);
             writePage();
             endPage(page);
@@ -383,6 +381,15 @@ public class PDFTextStripper extends LegacyPDFStreamEngine
 
     private void fillBeadRectangles(PDPage page)
     {
+        // check the size before getThreadBeads() creates an object for every entry
+        COSArray beadArray = page.getCOSObject().getCOSArray(COSName.B);
+        if (beadArray != null && beadArray.size() > MAX_BEADS_PER_PAGE)
+        {
+            LOG.warn("Page {} has {} beads, more than {}, so its text is not separated by beads",
+                    currentPageNo, beadArray.size(), MAX_BEADS_PER_PAGE);
+            beadRectangles = new ArrayList<>();
+            return;
+        }
         List<PDThreadBead> threadBeads = page.getThreadBeads();
         beadRectangles = new ArrayList<>(threadBeads.size());
         for (PDThreadBead bead : threadBeads)
@@ -396,26 +403,48 @@ public class PDFTextStripper extends LegacyPDFStreamEngine
             
             PDRectangle rect = bead.getRectangle();
             
-            // bead rectangle is in PDF coordinates (y=0 is bottom),
-            // glyphs are in image coordinates (y=0 is top),
-            // so we must flip
-            PDRectangle mediaBox = page.getMediaBox();
-            float upperRightY = mediaBox.getUpperRightY() - rect.getLowerLeftY();
-            float lowerLeftY = mediaBox.getUpperRightY() - rect.getUpperRightY();
-            rect.setLowerLeftY(lowerLeftY);
-            rect.setUpperRightY(upperRightY);
-            
-            // adjust for cropbox
+            // bead rectangle is in PDF coordinates (y=0 is bottom), glyphs are in the coordinates
+            // of TextPosition.getX() and getY() (relative to the cropbox, rotated like the page,
+            // y=0 is top), so we must transform both corners
             PDRectangle cropBox = page.getCropBox();
-            if (Float.compare(cropBox.getLowerLeftX(), 0) != 0 || Float.compare(cropBox.getLowerLeftY(), 0) != 0)
-            {
-                rect.setLowerLeftX(rect.getLowerLeftX() - cropBox.getLowerLeftX());
-                rect.setLowerLeftY(rect.getLowerLeftY() - cropBox.getLowerLeftY());
-                rect.setUpperRightX(rect.getUpperRightX() - cropBox.getLowerLeftX());
-                rect.setUpperRightY(rect.getUpperRightY() - cropBox.getLowerLeftY());
-            }
-            
+            int rotation = page.getRotation();
+            float[] lowerLeft = toGlyphCoordinates(rect.getLowerLeftX(), rect.getLowerLeftY(),
+                    cropBox, rotation);
+            float[] upperRight = toGlyphCoordinates(rect.getUpperRightX(), rect.getUpperRightY(),
+                    cropBox, rotation);
+            rect.setLowerLeftX(Math.min(lowerLeft[0], upperRight[0]));
+            rect.setLowerLeftY(Math.min(lowerLeft[1], upperRight[1]));
+            rect.setUpperRightX(Math.max(lowerLeft[0], upperRight[0]));
+            rect.setUpperRightY(Math.max(lowerLeft[1], upperRight[1]));
+
             beadRectangles.add(rect);
+        }
+    }
+
+    /**
+     * Transforms a point from PDF coordinates to the coordinates of {@link TextPosition#getX()} and
+     * {@link TextPosition#getY()}.
+     *
+     * @param x x coordinate in PDF coordinates
+     * @param y y coordinate in PDF coordinates
+     * @param cropBox the cropbox of the page
+     * @param rotation the rotation of the page
+     * @return the transformed point as {x, y}
+     */
+    private static float[] toGlyphCoordinates(float x, float y, PDRectangle cropBox, int rotation)
+    {
+        float cropX = x - cropBox.getLowerLeftX();
+        float cropY = y - cropBox.getLowerLeftY();
+        switch (rotation)
+        {
+            case 90:
+                return new float[] { cropY, cropX };
+            case 180:
+                return new float[] { cropBox.getWidth() - cropX, cropY };
+            case 270:
+                return new float[] { cropBox.getHeight() - cropY, cropBox.getWidth() - cropX };
+            default:
+                return new float[] { cropX, cropBox.getHeight() - cropY };
         }
     }
 
@@ -915,46 +944,8 @@ public class PDFTextStripper extends LegacyPDFStreamEngine
                 text.setUnicode("");
             }
         }
-        boolean showCharacter = true;
-        if (suppressDuplicateOverlappingText && actualText == null)
-        {
-            showCharacter = false;
-            String textCharacter = text.getUnicode();
-            float textX = text.getX();
-            float textY = text.getY();
-            TreeMap<Float, TreeSet<Float>> sameTextCharacters = characterListMapping
-                    .computeIfAbsent(textCharacter, k -> new TreeMap<>());
-            // RDD - Here we compute the value that represents the end of the rendered
-            // text. This value is used to determine whether subsequent text rendered
-            // on the same line overwrites the current text.
-            //
-            // We subtract any positive padding to handle cases where extreme amounts
-            // of padding are applied, then backed off (not sure why this is done, but there
-            // are cases where the padding is on the order of 10x the character width, and
-            // the TJ just backs up to compensate after each character). Also, we subtract
-            // an amount to allow for kerning (a percentage of the width of the last
-            // character).
-            boolean suppressCharacter = false;
-            float tolerance = text.getWidth() / textCharacter.length() / 3.0f;
-
-            SortedMap<Float, TreeSet<Float>> xMatches = sameTextCharacters.subMap(textX - tolerance,
-                    textX + tolerance);
-            for (TreeSet<Float> xMatch : xMatches.values())
-            {
-                SortedSet<Float> yMatches = xMatch.subSet(textY - tolerance, textY + tolerance);
-                if (!yMatches.isEmpty())
-                {
-                    suppressCharacter = true;
-                    break;
-                }
-            }
-            if (!suppressCharacter)
-            {
-                TreeSet<Float> ySet = sameTextCharacters.computeIfAbsent(textX, k -> new TreeSet<>());
-                ySet.add(textY);
-                showCharacter = true;
-            }
-        }
+        boolean showCharacter = !suppressDuplicateOverlappingText || actualText != null
+                || overlappingTextFilter.accept(text);
         if (showCharacter)
         {
             // if we are showing the character then we need to determine which article it belongs to
@@ -1949,23 +1940,20 @@ public class PDFTextStripper extends LegacyPDFStreamEngine
 
             if ((level & 1) != 0)
             {
-                while (--end >= start)
+                while (end > start)
                 {
-                    char character = word.charAt(end);
-                    if (Character.isMirrored(word.codePointAt(end)))
+                    // step back by code point to keep the order of surrogate pairs
+                    int codePoint = word.codePointBefore(end);
+                    end -= Character.charCount(codePoint);
+                    // MIRRORING_CHAR_MAP has only BMP characters
+                    if (Character.isBmpCodePoint(codePoint) && Character.isMirrored(codePoint)
+                            && MIRRORING_CHAR_MAP.containsKey((char) codePoint))
                     {
-                        if (MIRRORING_CHAR_MAP.containsKey(character))
-                        {
-                            result.append(MIRRORING_CHAR_MAP.get(character));
-                        }
-                        else
-                        {
-                            result.append(character);
-                        }
+                        result.append(MIRRORING_CHAR_MAP.get((char) codePoint));
                     }
                     else
                     {
-                        result.append(character);
+                        result.appendCodePoint(codePoint);
                     }
                 }
             }

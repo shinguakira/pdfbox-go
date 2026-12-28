@@ -295,6 +295,15 @@ public class PageDrawer extends PDFGraphicsStreamEngine
         }
 
         graphics = null;
+
+        if (LOG.isDebugEnabled())
+        {
+            String statistic = tilingPaintFactory.getStatistic();
+            if (!statistic.isEmpty())
+            {
+                LOG.debug("TilingPaintFactory statistic: {}", tilingPaintFactory.getStatistic());
+            }
+        }
     }
 
     /**
@@ -327,14 +336,19 @@ public class PageDrawer extends PDFGraphicsStreamEngine
         flipTG = true;
 
         setRenderingHints();
-        processTilingPattern(pattern, color, colorSpace, patternMatrix);
-
-        flipTG = savedFlipTG;
-        graphics = savedGraphics;
-        linePath = savedLinePath;
-        lastClips = savedLastClips;
-        initialClip = savedInitialClip;
-        clipWindingRule = savedClipWindingRule;
+        try
+        {
+            processTilingPattern(pattern, color, colorSpace, patternMatrix);
+        }
+        finally
+        {
+            flipTG = savedFlipTG;
+            graphics = savedGraphics;
+            linePath = savedLinePath;
+            lastClips = savedLastClips;
+            initialClip = savedInitialClip;
+            clipWindingRule = savedClipWindingRule;
+        }
     }
 
     private float clampColor(float color)
@@ -916,7 +930,8 @@ public class PageDrawer extends PDFGraphicsStreamEngine
             if (pat instanceof PDShadingPattern)
             {
                 PDShading shading = ((PDShadingPattern) pat).getShading();
-                PDRectangle bbox = shading.getBBox();
+                // a pattern without shading is painted transparent, see getPaint()
+                PDRectangle bbox = shading != null ? shading.getBBox() : null;
                 if (bbox != null)
                 {
                     Matrix m = Matrix.concatenate(getInitialMatrix(), pat.getMatrix());
@@ -1795,9 +1810,15 @@ public class PageDrawer extends PDFGraphicsStreamEngine
             //  default user space; the annotation pivots around that point."
             graphics.rotate(Math.toRadians(getCurrentPage().getRotation()),
                     rect.getLowerLeftX(), rect.getUpperRightY());
-            super.showAnnotation(annotation);
-            graphics.setTransform(savedTransform);
-            annotation.setAppearance(appearance); // restore
+            try
+            {
+                super.showAnnotation(annotation);
+            }
+            finally
+            {
+                graphics.setTransform(savedTransform);
+                annotation.setAppearance(appearance); // restore
+            }
         }
         else
         {

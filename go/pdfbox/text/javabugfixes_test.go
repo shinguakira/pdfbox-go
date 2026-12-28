@@ -7,8 +7,13 @@ package text_test
 // destroyed.
 
 import (
+	"bytes"
 	"testing"
 
+	pdfbox "github.com/shinguakira/pdfbox-go/go/pdfbox"
+	"github.com/shinguakira/pdfbox-go/go/pdfbox/cos"
+	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel"
+	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/font"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/text"
 )
 
@@ -51,5 +56,98 @@ func TestHandleDirectionStillMirrors(t *testing.T) {
 
 	if got := text.HandleDirectionForTest(word); got != want {
 		t.Errorf("handleDirection(%q) = %q, want %q", word, got, want)
+	}
+}
+
+// TestSurrogatePairInRightToLeftText is TestTextStripper
+// .testSurrogatePairInRightToLeftText (PDFBOX-6339): a surrogate pair, here an
+// emoji, in a right-to-left run keeps the order of its high and low surrogate
+// when the run is reversed.
+//
+// The page shows "abc" in Helvetica, and a ToUnicode CMap maps those three
+// codes to Hebrew alef, U+1F600 and Hebrew bet. The expected text is Java's
+// assertion, unchanged.
+func TestSurrogatePairInRightToLeftText(t *testing.T) {
+	var saved bytes.Buffer
+	func() {
+		document := pdmodel.NewPDDocument()
+		defer document.Close()
+		helvetica, err := font.NewPDType1FontStandard14(font.Helvetica)
+		if err != nil {
+			t.Fatalf("NewPDType1FontStandard14: %v", err)
+		}
+		page := pdmodel.NewPDPage()
+		stream, err := pdmodel.NewPDPageContentStream(document, page)
+		if err != nil {
+			t.Fatalf("NewPDPageContentStream: %v", err)
+		}
+		if err := stream.BeginText(); err != nil {
+			t.Fatal(err)
+		}
+		if err := stream.SetFont(helvetica, 12); err != nil {
+			t.Fatal(err)
+		}
+		if err := stream.NewLineAtOffset(50, 700); err != nil {
+			t.Fatal(err)
+		}
+		if err := stream.ShowText("abc"); err != nil {
+			t.Fatal(err)
+		}
+		if err := stream.EndText(); err != nil {
+			t.Fatal(err)
+		}
+		if err := stream.Close(); err != nil {
+			t.Fatal(err)
+		}
+		document.AddPage(page)
+
+		// map "abc" to Hebrew alef, an emoji (U+1F600) and Hebrew bet, in visual
+		// order
+		cmap := "/CIDInit /ProcSet findresource begin\n" +
+			"12 dict begin\n" +
+			"begincmap\n" +
+			"/CMapName /Test def\n" +
+			"1 begincodespacerange <00> <FF> endcodespacerange\n" +
+			"3 beginbfchar\n" +
+			"<61> <05D0>\n" +
+			"<62> <D83DDE00>\n" +
+			"<63> <05D1>\n" +
+			"endbfchar\n" +
+			"endcmap\n" +
+			"CMapName currentdict /CMap defineresource pop\n" +
+			"end\n" +
+			"end\n"
+		toUnicode := document.Document().CreateStream()
+		writer, err := toUnicode.CreateWriter()
+		if err != nil {
+			t.Fatalf("CreateWriter: %v", err)
+		}
+		if _, err := writer.Write([]byte(cmap)); err != nil {
+			t.Fatalf("Write: %v", err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		helvetica.COSObject().(*cos.Dictionary).SetItem(cos.ToUnicode, toUnicode)
+		if err := document.Save(&saved); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+	}()
+
+	// reload so that the font reads the ToUnicode CMap
+	reloaded, err := pdfbox.LoadPDFBytes(saved.Bytes())
+	if err != nil {
+		t.Fatalf("LoadPDFBytes: %v", err)
+	}
+	defer reloaded.Close()
+	stripper := text.NewPDFTextStripper()
+	stripper.SetLineSeparator("\n")
+	stripper.SetPageEnd("\n")
+	got, err := stripper.GetText(reloaded)
+	if err != nil {
+		t.Fatalf("GetText: %v", err)
+	}
+	if want := "\u05D1\U0001F600\u05D0\n"; got != want {
+		t.Errorf("GetText = %q, want %q", got, want)
 	}
 }

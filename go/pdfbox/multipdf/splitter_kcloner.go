@@ -6,6 +6,7 @@ package multipdf
 
 import (
 	"log/slog"
+	"strings"
 
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/cos"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel"
@@ -23,8 +24,31 @@ import (
 // Java's is an inner class and reaches the splitter's fields directly; the port
 // holds it.
 type kCloner struct {
-	splitter    *Splitter
-	dstPageTree *pdmodel.PDPageTree
+	splitter *Splitter
+
+	// arrayClones holds the clones of arrays, and dictionariesWithoutClone the
+	// dictionaries that have none, for the source, the destination parent and the
+	// current page. "Shared arrays and dictionaries would otherwise be cloned
+	// again for each reference."
+	arrayClones              map[cloneMemoKey]cos.Base
+	dictionariesWithoutClone map[cloneMemoKey]bool
+}
+
+// cloneMemoKey is Java's `Arrays.asList(src, dstParent, currentPageDict)`. Its
+// elements are compared by identity, because COSArray and COSDictionary do not
+// override equals().
+type cloneMemoKey struct {
+	src             cos.Base
+	dstParent       cos.Base
+	currentPageDict *cos.Dictionary
+}
+
+func newKCloner(splitter *Splitter) *kCloner {
+	return &kCloner{
+		splitter:                 splitter,
+		arrayClones:              map[cloneMemoKey]cos.Base{},
+		dictionariesWithoutClone: map[cloneMemoKey]bool{},
+	}
 }
 
 // createClone creates a clone of the source.
@@ -50,6 +74,12 @@ func (c *kCloner) createClone(src cos.Base, dstParent cos.Base,
 
 func (c *kCloner) createArrayClone(src *cos.Array, dstParent cos.Base,
 	currentPageDict *cos.Dictionary) cos.Base {
+	key := cloneMemoKey{src, dstParent, currentPageDict}
+	if clone, found := c.arrayClones[key]; found {
+		// null while the array is being cloned, i.e. for a cycle
+		return clone
+	}
+	c.arrayClones[key] = nil
 	dst := cos.NewArray()
 	for i := 0; i < src.Size(); i++ {
 		base2 := src.Get(i)
@@ -64,10 +94,12 @@ func (c *kCloner) createArrayClone(src *cos.Array, dstParent cos.Base,
 			dst.Add(rc)
 		}
 	}
-	if dst.Size() == 0 {
-		return nil
+	var clone cos.Base
+	if dst.Size() != 0 {
+		clone = dst
 	}
-	return dst
+	c.arrayClones[key] = clone
+	return clone
 }
 
 func (c *kCloner) createDictionaryClone(srcDict *cos.Dictionary, dstParent cos.Base,
@@ -75,24 +107,22 @@ func (c *kCloner) createDictionaryClone(srcDict *cos.Dictionary, dstParent cos.B
 	if dstDict := c.splitter.structDictMap[srcDict]; dstDict != nil {
 		return dstDict
 	}
+	cloneKey := cloneMemoKey{srcDict, dstParent, currentPageDict}
+	if c.dictionariesWithoutClone[cloneKey] {
+		return nil
+	}
 	srcPageDict := srcDict.GetCOSDictionary(cos.Pg)
 	var dstPageDict *cos.Dictionary
 	kid := srcDict.GetDictionaryObject(cos.K)
 	kind := srcDict.GetCOSName(cos.Type)
 	if srcPageDict != nil {
 		dstPageDict = c.splitter.pageDictMap[srcPageDict]
-		if dstPageDict != nil {
-			if c.dstPageTree.IndexOf(pdmodel.NewPDPageOf(dstPageDict)) == -1 {
-				return nil
-			}
-		} else {
-			// PDFBOX-6009: "wrong" /Pg entry
-			// quit if MCIDs because these need a /Pg entry
-			// or if MCR/OBJR dicts
-			if kind == cos.MCR || kind == cos.OBJR || hasMCIDs(kid) {
-				return nil
-			}
-			// else keep this as an intermediate element for now
+		// PDFBOX-6009: "wrong" /Pg entry:
+		// quit if MCR/OBJR dict type, or if MCIDs because these need a /Pg entry
+		// otherwise (no destination page, but not MCR/OBJR/MCID) keep this as an
+		// intermediate element for now.
+		if dstPageDict == nil && (kind == cos.MCR || kind == cos.OBJR || hasMCIDs(kid)) {
+			return nil
 		}
 	}
 
@@ -104,7 +134,6 @@ func (c *kCloner) createDictionaryClone(srcDict *cos.Dictionary, dstParent cos.B
 
 	// Create and fill clone
 	dstDict := cos.NewDictionary()
-	c.splitter.structDictMap[srcDict] = dstDict
 	for _, key := range srcDict.KeySet() {
 		if key != cos.K && key != cos.Pg && key != cos.P {
 			dstDict.SetItem(key, srcDict.GetItem(key))
@@ -144,6 +173,8 @@ func (c *kCloner) createDictionaryClone(srcDict *cos.Dictionary, dstParent cos.B
 		dstDict.RemoveItem(cos.Pg)
 	}
 
+	c.splitter.structDictMap[srcDict] = dstDict
+
 	// stack overflow here with 207658.pdf and 113484.pdf, too complex; works with -Xss50m
 	nextPageDict := currentPageDict
 	if dstPageDict != nil {
@@ -151,6 +182,8 @@ func (c *kCloner) createDictionaryClone(srcDict *cos.Dictionary, dstParent cos.B
 	}
 	cloneKid := c.createClone(kid, dstDict, nextPageDict)
 	if cloneKid == nil && kid != nil {
+		delete(c.splitter.structDictMap, srcDict)
+		c.dictionariesWithoutClone[cloneKey] = true
 		return nil // kids array wasn't empty, but is empty now => ignore
 	}
 
@@ -159,6 +192,8 @@ func (c *kCloner) createDictionaryClone(srcDict *cos.Dictionary, dstParent cos.B
 	// decide about keeping source dictionaries with no /K and no /PG
 	if dstPageDict == nil && cloneKid == nil && currentPageDict == nil {
 		// if no parent page and no page here and no kids, assume this is an orphan
+		delete(c.splitter.structDictMap, srcDict)
+		c.dictionariesWithoutClone[cloneKey] = true
 		return nil
 	}
 	if cloneKid != nil {
@@ -166,8 +201,10 @@ func (c *kCloner) createDictionaryClone(srcDict *cos.Dictionary, dstParent cos.B
 	} else {
 		dstDict.RemoveItem(cos.K)
 	}
-	if id := dstDict.GetString(cos.ID, ""); id != "" {
-		c.splitter.idSet[id] = true
+	// Java's getString(COSName.ID) is null where /ID is no string, so an empty
+	// string is kept
+	if id, isString := dstDict.GetDictionaryObject(cos.ID).(*cos.StringObj); isString {
+		c.splitter.idSet[id.Value()] = true
 	}
 	if s := dstDict.GetCOSName(cos.S); s != nil {
 		c.splitter.roleSet[s] = true
@@ -242,7 +279,7 @@ func (s *Splitter) processAnnotations(imported *pdmodel.PDPage) error {
 		clonedAnnotations = append(clonedAnnotations, annotationClone)
 
 		if link, isLink := annotationClone.(*annotation.PDAnnotationLink); isLink {
-			if err := s.fixLinkDestination(link, imported); err != nil {
+			if err := s.fixLinkDestination(link); err != nil {
 				return err
 			}
 		}
@@ -267,8 +304,7 @@ func (s *Splitter) processAnnotations(imported *pdmodel.PDPage) error {
 // fixLinkDestination is the body of Java's `if (annotationClone instanceof
 // PDAnnotationLink)`: read the destination however it is reached, clone it, and
 // remember it for fixDestinations.
-func (s *Splitter) fixLinkDestination(link *annotation.PDAnnotationLink,
-	imported *pdmodel.PDPage) error {
+func (s *Splitter) fixLinkDestination(link *annotation.PDAnnotationLink) error {
 	srcDestination, err := link.Destination()
 	if err != nil {
 		slog.Warn("multipdf: Incorrect destination in link annotation is removed",
@@ -290,17 +326,20 @@ func (s *Splitter) fixLinkDestination(link *annotation.PDAnnotationLink,
 		}
 	}
 	if named, isNamed := srcDestination.(*destination.PDNamedDestination); isNamed {
-		// we do not use the named destination anymore because names get
-		// modified, e.g. 0xAD becomes 0, see file 410609.pdf where the name no
-		// longer matches with the entry in the new name tree; plus the original
-		// solution was 40 additional loc
-		found, err := s.sourceDocument.DocumentCatalog().FindNamedDestinationPage(named)
-		if err != nil {
-			return err
-		}
-		srcDestination = nil
-		if found != nil {
-			srcDestination = found
+		// PDFBOX-5840 / PDFBOX-6283: In a few cases, e.g. in
+		// PDFBOX-5840-410609.pdf 0xAD becomes 0 so the name would no longer
+		// match the entry in the new name tree, so we replace the name with the
+		// actual destination. Any other name stays, and fixNameDestinations
+		// copies its entry into the new name tree.
+		if strings.Contains(named.NamedDestination(), "\x00") {
+			found, err := s.sourceDocument.DocumentCatalog().FindNamedDestinationPage(named)
+			if err != nil {
+				return err
+			}
+			srcDestination = nil
+			if found != nil {
+				srcDestination = found
+			}
 		}
 	}
 	pageDestination, isPageDestination := srcDestination.(destination.PageDestination)
@@ -314,19 +353,14 @@ func (s *Splitter) fixLinkDestination(link *annotation.PDAnnotationLink,
 		return nil
 	}
 	// clone destination
-	clonedDestinationArray := cos.NewArrayOf(
-		pageDestination.COSObject().(*cos.Array).ToList())
-	cloned, err := destination.Create(clonedDestinationArray)
+	dstDestination, err := clonePageDestination(pageDestination)
 	if err != nil {
 		return err
 	}
-	dstDestination, isPageDestination := cloned.(destination.PageDestination)
-	if !isPageDestination {
-		return nil
-	}
 
 	// remember the destination to adjust / remove page later
-	s.destToFix = append(s.destToFix, destinationToFix{dstDestination, imported})
+	last := len(s.destToFixLists) - 1
+	s.destToFixLists[last] = append(s.destToFixLists[last], dstDestination)
 
 	if goToAction != nil {
 		// if action is not null, then the destination came from an action,

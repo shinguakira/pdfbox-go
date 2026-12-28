@@ -19,6 +19,7 @@ import java.awt.Paint;
 import java.awt.geom.AffineTransform;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.Objects;
 import java.util.WeakHashMap;
@@ -44,12 +45,26 @@ class TilingPaintFactory
     private final PageDrawer drawer;
     private final Map<TilingPaintParameter, WeakReference<Paint>> weakCache
             = new WeakHashMap<>();
+    private int hits = 0;
+    private int misses = 0;
 
     TilingPaintFactory(PageDrawer drawer)
     {
         this.drawer = drawer;
     }
 
+    /**
+     * Create a TilingPaint object or get one from the cache.
+     *
+     * @param pattern the pattern of the colorspace of the color.
+     * @param colorSpace the underlying colorspace of the pattern of the color, or null if it is a
+     * colored tiling pattern.
+     * @param color the color (of which the colorspace is PDPattern) for the pattern, or null if it
+     * is a colored tiling pattern.
+     * @param xform the device transform.
+     * @return a TilingPaint object.
+     * @throws IOException if something goes wrong while drawing the pattern.
+     */
     Paint create(PDTilingPattern pattern, PDColorSpace colorSpace,
             PDColor color, AffineTransform xform) throws IOException
     {
@@ -66,8 +81,22 @@ class TilingPaintFactory
         {
             paint = new TilingPaint(drawer, pattern, colorSpace, color, xform);
             weakCache.put(tilingPaintParameter, new WeakReference<>(paint));
+            ++misses;
+        }
+        else
+        {
+            ++hits;
         }
         return paint;
+    }
+    
+    String getStatistic()
+    {
+        if (hits == 0 && misses == 0)
+        {
+            return "";
+        }
+        return "hits: " + hits + ", misses: " + misses;
     }
 
     // class to characterize a TilingPaint object. It is important that TilingPaint does not
@@ -128,17 +157,11 @@ class TilingPaintFactory
             {
                 return false;
             }
-            try
+            // colors are both null or both not null, but checked to have the same colorspace,
+            // so a fast direct component comparison is ok
+            if (this.color != null &&
+                this.color != other.color && !Arrays.equals(this.color.getComponents(), other.color.getComponents()))
             {
-                if (this.color != null && other.color != null &&
-                    this.color != other.color && this.color.toRGB() != other.color.toRGB())
-                {
-                    return false;
-                }
-            }
-            catch (IOException ex)
-            {
-                LOG.debug("Couldn't convert color to RGB - treating as not equal", ex);
                 return false;
             }
             return Objects.equals(this.xform, other.xform);
@@ -149,11 +172,17 @@ class TilingPaintFactory
         {
             int hash = 7;
             hash = 23 * hash + (this.matrix != null ? this.matrix.hashCode() : 0);
+            // this works because it's usually the same object:
             hash = 23 * hash + (this.patternDict != null ? this.patternDict.hashCode() : 0);
+            // this works because it's usually based on fixed or cached objects:
             hash = 23 * hash + (this.colorSpace != null ? this.colorSpace.hashCode() : 0);
-            hash = 23 * hash + (this.color != null ? this.color.hashCode() : 0);
-            hash = 23 * hash + (this.xform != null ? this.xform.hashCode() : 0);
-            return hash;
+            if (color != null)
+            {
+                // color.getColorSpace() != colorSpace always, and this is always "Pattern"
+                hash = 23 * hash + Objects.hash(
+                        Arrays.hashCode(color.getComponents()), color.getPatternName().getName());
+            }
+            return 23 * hash + (this.xform != null ? this.xform.hashCode() : 0);
         }
 
         @Override

@@ -101,6 +101,20 @@ type TilingPaint struct {
 
 func (TilingPaint) isPaint() {}
 
+// TilingStatisticProvider is a Backend that keeps the tiles of its tiling paints
+// and counts how often the ones it has were found again.
+//
+// Java's TilingPaintFactory is a field of the PageDrawer, and holds the cache
+// together with the counts of its hits and misses. The cache is the surface's
+// here, because the tile is rendered by the surface, so the counts are the
+// backend's to give, and PageDrawer asks for them when it has drawn a page. A
+// backend with no such cache does not implement it, and nothing is logged.
+type TilingStatisticProvider interface {
+	// TilingStatistic is TilingPaintFactory.getStatistic: "hits: 1, misses: 3",
+	// or the empty string where no pattern was painted.
+	TilingStatistic() string
+}
+
 // ImagePaint is an image as a paint: its pixels, one to a unit of user space,
 // repeated.
 //

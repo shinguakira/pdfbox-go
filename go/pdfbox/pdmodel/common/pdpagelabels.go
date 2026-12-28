@@ -87,10 +87,14 @@ func (l *PDPageLabels) findLabels(node *PDNumberTreeNode) error {
 		return err
 	}
 	for _, key := range sortedKeys(numbers) {
-		if key >= 0 {
-			// Java casts to PDPageLabelRange and throws ClassCastException
-			// otherwise; the port asserts the same way.
-			l.labels[key] = numbers[key].(*PDPageLabelRange)
+		// PDFBOX-6296 (d889154ad): Java keeps a value only where it is a
+		// PDPageLabelRange. It cast before and threw ClassCastException for
+		// anything else; a null in /Nums is not an instance of anything, and
+		// the port's nil interface would panic on the assertion, so it is
+		// skipped the way Java skips it.
+		pageLabelRange, isRange := numbers[key].(*PDPageLabelRange)
+		if key >= 0 && isRange {
+			l.labels[key] = pageLabelRange
 		}
 	}
 	return nil

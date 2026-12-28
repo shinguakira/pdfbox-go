@@ -60,9 +60,4 @@ func geCompare(num1, num2 float64) bool { return num1 >= num2 }
 func gtCompare(num1, num2 float64) bool { return num1 > num2 }
 func leCompare(num1, num2 float64) bool { return num1 <= num2 }
 
-// ltCompare narrows both operands back to float32, because PDFBOX-6331 moved
-// Ge, Gt and Le onto doubleValue() and left Lt on floatValue(). So two
-// integers that differ above 2^24 are not less than one another here, where gt
-// can now tell them apart. The Java in this tree is the specification, and its
-// Lt arm was not written; see migration/JAVA-BUGS.md 93.
-func ltCompare(num1, num2 float64) bool { return float32(num1) < float32(num2) }
+func ltCompare(num1, num2 float64) bool { return num1 < num2 }

@@ -121,7 +121,13 @@ public abstract class PDColorSpace implements COSObjectable
 
                 if (resources.hasColorSpace(defaultName) && !wasDefault)
                 {
-                    return resources.getColorSpace(defaultName, true);
+                    // "Any colour space other than a Lab, Indexed, or Pattern colour space may be used"
+                    PDColorSpace cs = resources.getColorSpace(defaultName, true);
+                    if (cs instanceof PDLab || cs instanceof PDIndexed || cs instanceof PDPattern)
+                    {
+                        throw new IOException("Invalid default colorSpace: " + cs.getName());
+                    }
+                    return cs;
                 }
             }
 
@@ -148,7 +154,7 @@ public abstract class PDColorSpace implements COSObjectable
                 {
                     throw new MissingResourceException("Missing color space: " + name.getName());
                 }
-                return resources.getColorSpace(name);
+                return resources.getColorSpace(name, wasDefault);
             }
             else
             {
@@ -207,6 +213,13 @@ public abstract class PDColorSpace implements COSObjectable
                 }
                 else
                 {
+                    // uncolored pattern colorspace
+                    COSBase underlying = array.getObject(1);
+                    if (underlying instanceof COSArray && ((COSArray) underlying).size() >= 1 &&
+                        COSName.PATTERN.equals(((COSArray) underlying).getObject(0)))
+                    {
+                        throw new IOException("illegal underlying colour space for Pattern: Pattern");
+                    }
                     return new PDPattern(resources, PDColorSpace.create(array.get(1)));
                 }
             }
@@ -257,7 +270,7 @@ public abstract class PDColorSpace implements COSObjectable
                 }
             }
             cs = create(colorSpace.getObject(), resources);
-            if (resourceCache != null && cs != null)
+            if (resourceCache != null)
             {
                 resourceCache.put(colorSpace, cs);
             }

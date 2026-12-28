@@ -880,7 +880,7 @@ public class XMPSchema extends AbstractStructuredType
         List<AbstractField> toDelete = new ArrayList<>();
         for (AbstractField tmp : seq.getContainer().getAllProperties())
         {
-            if (tmp instanceof DateType && ((DateType) tmp).getValue().equals(date))
+            if (tmp instanceof DateType && date.equals(((DateType) tmp).getValue()))
             {
                 toDelete.add(tmp);
             }
@@ -939,7 +939,11 @@ public class XMPSchema extends AbstractStructuredType
         {
             if (child instanceof DateType)
             {
-                retval.add(((DateType) child).getValue());
+                Calendar cal = ((DateType) child).getValue();
+                if (cal != null)
+                {
+                    retval.add(cal);
+                }
             }
         }
         return retval;
@@ -954,20 +958,26 @@ public class XMPSchema extends AbstractStructuredType
     public void reorganizeAltOrder(ComplexPropertyContainer alt)
     {
         Iterator<AbstractField> it = alt.getAllProperties().iterator();
-        AbstractField xdefault = null;
         boolean xdefaultFound = false;
         // If alternatives contains x-default in first value
-        if (it.hasNext() && it.next().getAttribute(XmpConstants.LANG_NAME).getValue().equals(XmpConstants.X_DEFAULT))
+        if (!it.hasNext())
+        {
+            return;
+        }
+        AbstractField af = it.next();
+        Attribute langAttribute = af.getAttribute(XmpConstants.LANG_NAME);
+        if (langAttribute != null && XmpConstants.X_DEFAULT.equals(langAttribute.getValue()))
         {
             return;
         }
         // Find the xdefault definition
         while (it.hasNext() && !xdefaultFound)
         {
-            xdefault = it.next();
-            if (xdefault.getAttribute(XmpConstants.LANG_NAME).getValue().equals(XmpConstants.X_DEFAULT))
+            af = it.next();
+            langAttribute = af.getAttribute(XmpConstants.LANG_NAME);
+            if (langAttribute != null && XmpConstants.X_DEFAULT.equals(langAttribute.getValue()))
             {
-                alt.removeProperty(xdefault);
+                alt.removeProperty(af);
                 xdefaultFound = true;
             }
         }
@@ -976,7 +986,7 @@ public class XMPSchema extends AbstractStructuredType
             it = alt.getAllProperties().iterator();
             List<AbstractField> reordered = new ArrayList<>();
             List<AbstractField> toDelete = new ArrayList<>();
-            reordered.add(xdefault);
+            reordered.add(af);
             while (it.hasNext())
             {
                 AbstractField tmp = it.next();
@@ -1158,10 +1168,7 @@ public class XMPSchema extends AbstractStructuredType
                                 tmpEmbeddedProperty.getPropertyName().equals(analyzedPropQualifiedName))
                         {
                             Iterator<AbstractField> itNewValues = ((ArrayProperty) child).getContainer().getAllProperties().iterator();
-                            if (mergeComplexProperty(itNewValues, (ArrayProperty) tmpEmbeddedProperty)) 
-                            {
-                                return;
-                            }
+                            mergeComplexProperty(itNewValues, (ArrayProperty) tmpEmbeddedProperty);
                         }
                     }
                 }
@@ -1178,15 +1185,20 @@ public class XMPSchema extends AbstractStructuredType
         while (itNewValues.hasNext())
         {
             TextType tmpNewValue = (TextType) itNewValues.next();
+            boolean held = false;
             for (AbstractField abstractField : arrayProperty.getContainer().getAllProperties())
             {
                 TextType tmpOldValue = (TextType) abstractField;
                 if (tmpOldValue.getStringValue().equals(tmpNewValue.getStringValue()))
                 {
-                    return true;
+                    held = true;
+                    break;
                 }
             }
-            arrayProperty.getContainer().addProperty(tmpNewValue);
+            if (!held)
+            {
+                arrayProperty.getContainer().addProperty(tmpNewValue);
+            }
         }
         return false;
     }

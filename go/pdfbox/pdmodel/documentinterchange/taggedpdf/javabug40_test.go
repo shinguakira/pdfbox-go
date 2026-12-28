@@ -85,3 +85,29 @@ func TestHeadersKeepAHoleForAnEntryThatIsNotAString(t *testing.T) {
 		}
 	}
 }
+
+// TestHeadersKeepAHoleForAnIndirectString is COSArray.getString, which looks at
+// an entry as it stands and does not follow a reference: an indirect object
+// that holds a string is not a COSString, so the Java answers null for it, as
+// it does for the number above, and reads the entry beside it, which is direct.
+func TestHeadersKeepAHoleForAnIndirectString(t *testing.T) {
+	o := taggedpdf.NewPDTableAttributeObject()
+	o.SetHeaders([]string{"h1", "h2"})
+
+	headers := o.Dictionary().GetCOSArray(cos.GetPDFName("Headers"))
+	if headers == nil {
+		t.Fatal("/Headers is not an array")
+	}
+	headers.Set(1, cos.NewObject(cos.NewStringObj("h2")))
+
+	got := o.Headers()
+	want := []string{"h1", ""}
+	if len(got) != len(want) {
+		t.Fatalf("Headers() = %q, want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("header %d is %q, want %q", i, got[i], want[i])
+		}
+	}
+}

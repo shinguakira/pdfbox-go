@@ -11,6 +11,10 @@ package common_test
 //
 // The expected value here comes from the specification — `/Filter` may be an
 // indirect reference — not from the Java.
+//
+// Apache f4a6e1163 closed the second half of the entry: the entries are
+// filtered by `COSName` after `getObject`, so one that is not a name is left
+// out rather than handed over. `pdfbox6321_test.go` holds that answer.
 
 import (
 	"testing"
@@ -34,11 +38,5 @@ func TestFiltersResolveAnIndirectName(t *testing.T) {
 	}
 	if got := names[0].Name(); got != "DCTDecode" {
 		t.Errorf("Filters() answered %q, want DCTDecode", got)
-	}
-
-	// Decoding still refuses it, as PDFBox's getFilterList does: it reads the
-	// entry without resolving and calls a reference a forbidden type.
-	if _, err := stream.CreateReader(); err == nil {
-		t.Error("a stream whose /Filter array holds a reference should not decode")
 	}
 }

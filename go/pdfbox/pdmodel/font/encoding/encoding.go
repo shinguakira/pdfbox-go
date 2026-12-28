@@ -35,6 +35,10 @@ type Encoding interface {
 	// Name returns the glyph name the given character code maps to.
 	Name(code int) string
 
+	// Code returns the character code the given glyph name maps to, and false
+	// where the encoding has none. Java's getCode returns null there.
+	Code(name string) (int, bool)
+
 	// base returns the shared part, which is how one encoding is built from
 	// another. Java reaches the protected fields of the base encoding directly.
 	base() *encodingBase
@@ -135,6 +139,13 @@ func (e *encodingBase) Name(code int) string {
 		return name
 	}
 	return ".notdef"
+}
+
+// Code returns the character code the given glyph name maps to, and false where
+// the encoding has none. Java returns null.
+func (e *encodingBase) Code(name string) (int, bool) {
+	code, ok := e.inverted[name]
+	return code, ok
 }
 
 // fromTable returns the state of an encoding built from a static table.

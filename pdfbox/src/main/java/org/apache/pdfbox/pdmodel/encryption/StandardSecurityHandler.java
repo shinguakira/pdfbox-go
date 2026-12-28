@@ -19,7 +19,6 @@ package org.apache.pdfbox.pdmodel.encryption;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.BigInteger;
-import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
@@ -242,23 +241,16 @@ public final class StandardSecurityHandler extends SecurityHandler<StandardProte
         }
         byte[] ue = null, oe = null;
 
-        Charset passwordCharset = StandardCharsets.ISO_8859_1;
         if (dicRevision == REVISION_5 || dicRevision == REVISION_6)
         {
-            passwordCharset = StandardCharsets.UTF_8;
             ue = encryption.getUserEncryptionKey();
             oe = encryption.getOwnerEncryptionKey();
-        }
-
-        if (dicRevision == REVISION_6)
-        {
-            password = SaslPrep.saslPrepQuery(password); // PDFBOX-4155
         }
 
         AccessPermission currentAccessPermission;
 
         byte[] encryptedKey;
-        byte[] passwordBytes = password.getBytes(passwordCharset);
+        byte[] passwordBytes = getPasswordBytes(password, dicRevision);
         boolean isOwnerPassword;
         if (isOwnerPassword(passwordBytes, userKey, ownerKey,
                                  dicPermissions, documentIDBytes, dicRevision,
@@ -304,7 +296,14 @@ public final class StandardSecurityHandler extends SecurityHandler<StandardProte
 
         if (dicRevision == REVISION_5 || dicRevision == REVISION_6)
         {
-            validatePerms(encryption, dicPermissions, encryptMetadata);
+            int verifiedPermissions = validatePerms(encryption, dicPermissions, encryptMetadata);
+            if (!isOwnerPassword && verifiedPermissions != dicPermissions)
+            {
+                // only grant the permissions confirmed by the encrypted Perms entry
+                currentAccessPermission = new AccessPermission(verifiedPermissions);
+                currentAccessPermission.setReadOnly();
+                setCurrentAccessPermission(currentAccessPermission);
+            }
         }
     }
 
@@ -325,10 +324,20 @@ public final class StandardSecurityHandler extends SecurityHandler<StandardProte
         return documentIDBytes;
     }
 
-    // Algorithm 13: validate permissions ("Perms" field). Relaxed to accommodate buggy encoders
+    // Algorithm 13: validate permissions ("Perms" field). Relaxed to accommodate buggy encoders:
+    // a document whose permissions can't be verified is opened, but only with the permissions
+    // confirmed by the Perms entry.
     // https://www.adobe.com/content/dam/Adobe/en/devnet/acrobat/pdfs/adobe_supplement_iso32000.pdf
-    private void validatePerms(PDEncryption encryption, int dicPermissions, boolean encryptMetadata) throws IOException
+    // Returns the verified permissions: the P value if it matches the Perms entry, the
+    // permissions contained in both if they don't match, and 0 if the Perms entry is invalid.
+    private int validatePerms(PDEncryption encryption, int dicPermissions, boolean encryptMetadata) throws IOException
     {
+        byte[] encryptedPerms = encryption.getPerms();
+        if (encryptedPerms == null || encryptedPerms.length < 16)
+        {
+            LOG.warn("Verification of permissions failed (Perms missing or too short)");
+            return 0;
+        }
         try
         {
             // "Decrypt the 16-byte Perms string using AES-256 in ECB mode with an 
@@ -336,14 +345,20 @@ public final class StandardSecurityHandler extends SecurityHandler<StandardProte
             @SuppressWarnings({"squid:S5542","lgtm [java/weak-cryptographic-algorithm]"})
             Cipher cipher = Cipher.getInstance("AES/ECB/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(getEncryptionKey(), "AES"));
-            byte[] perms = cipher.doFinal(encryption.getPerms());
+            byte[] perms = cipher.doFinal(encryptedPerms, 0, 16);
             
             // "Verify that bytes 9-11 of the result are the characters ‘a’, ‘d’, ‘b’."
             if (perms[9] != 'a' || perms[10] != 'd' || perms[11] != 'b')
             {
                 LOG.warn("Verification of permissions failed (constant)");
+                return 0;
             }
             
+            if (encryptMetadata && perms[8] != 'T' || !encryptMetadata && perms[8] != 'F')
+            {
+                LOG.warn("Verification of permissions failed (EncryptMetadata)");
+            }
+
             // "Bytes 0-3 of the decrypted Perms entry, treated as a little-endian integer, 
             // are the user permissions. They should match the value in the P key."
             int permsP = perms[0] & 0xFF | (perms[1] & 0xFF) << 8 | (perms[2] & 0xFF) << 16 |
@@ -353,12 +368,9 @@ public final class StandardSecurityHandler extends SecurityHandler<StandardProte
             {
                 LOG.warn("Verification of permissions failed ({} != {})",
                         String.format("%08X", permsP), String.format("%08X", dicPermissions));
+                return permsP & dicPermissions;
             }
-            
-            if (encryptMetadata && perms[8] != 'T' || !encryptMetadata && perms[8] != 'F')
-            {
-                LOG.warn("Verification of permissions failed (EncryptMetadata)");
-            }
+            return dicPermissions;
         }
         catch (GeneralSecurityException e)
         {
@@ -1098,16 +1110,8 @@ public final class StandardSecurityHandler extends SecurityHandler<StandardProte
                                   byte[] id, int encRevision, int keyLengthInBytes, boolean encryptMetadata)
                                   throws IOException
     {
-        if (encRevision == REVISION_5 || encRevision == REVISION_6)
-        {
-            return isUserPassword(password.getBytes(StandardCharsets.UTF_8), user, owner, permissions, id,
-                    encRevision, keyLengthInBytes, encryptMetadata);
-        }
-        else
-        {
-            return isUserPassword(password.getBytes(StandardCharsets.ISO_8859_1), user, owner, permissions, id,
-                    encRevision, keyLengthInBytes, encryptMetadata);
-        }
+        return isUserPassword(getPasswordBytes(password, encRevision), user, owner, permissions,
+                id, encRevision, keyLengthInBytes, encryptMetadata);
     }
 
     /**
@@ -1130,8 +1134,29 @@ public final class StandardSecurityHandler extends SecurityHandler<StandardProte
                                    byte[] id, int encRevision, int keyLengthInBytes, boolean encryptMetadata)
                                    throws IOException
     {
-        return isOwnerPassword(password.getBytes(StandardCharsets.ISO_8859_1), user,owner,permissions, id,
-                               encRevision, keyLengthInBytes, encryptMetadata);
+        return isOwnerPassword(getPasswordBytes(password, encRevision), user, owner, permissions,
+                id, encRevision, keyLengthInBytes, encryptMetadata);
+    }
+
+    /**
+     * Converts a password into the bytes used by the given revision of the encryption algorithm.
+     *
+     * @param password the password
+     * @param encRevision the revision of the encryption algorithm
+     * @return the bytes of the password
+     */
+    private static byte[] getPasswordBytes(String password, int encRevision)
+    {
+        switch (encRevision)
+        {
+        case REVISION_5:
+            return password.getBytes(StandardCharsets.UTF_8);
+        case REVISION_6:
+            // PDFBOX-4155
+            return SaslPrep.saslPrepQuery(password).getBytes(StandardCharsets.UTF_8);
+        default:
+            return password.getBytes(StandardCharsets.ISO_8859_1);
+        }
     }
 
     // Algorithm 2.A from ISO 32000-1

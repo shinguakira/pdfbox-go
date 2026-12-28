@@ -162,10 +162,30 @@ public class RandomAccessReadView implements RandomAccessRead
      * {@inheritDoc}
      */
     @Override
+    public int peek() throws IOException
+    {
+        // one positioning of the underlying reader instead of the two of a read and a rewind
+        if (isEOF())
+        {
+            return -1;
+        }
+        restorePosition();
+        return randomAccessRead.peek();
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
     public void rewind(int bytes) throws IOException
     {
         checkClosed();
         restorePosition();
+        if (currentPosition - bytes < 0)
+        {
+            throw new IOException("Invalid rewind parameter " + bytes +
+                    " at position " + currentPosition + " would go before the beginning");
+        }
         randomAccessRead.rewind(bytes);
         currentPosition -= bytes;
     }

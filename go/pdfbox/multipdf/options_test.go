@@ -13,6 +13,8 @@ package multipdf_test
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,9 +30,10 @@ import (
 )
 
 // TestOptimizeResourcesModeMergesPagesAndResources is the other
-// DocumentMergeMode. It "optimizes resource handling such as closing documents
-// early. Not all document elements are merged compared to the
-// PDFBOX_LEGACY_MODE. Currently supported are: page content and resources."
+// DocumentMergeMode. It "optimizes resource handling. Not all document elements
+// are merged compared to the PDFBOX_LEGACY_MODE. Currently supported are: page
+// content and resources." What it does not support includes the structure
+// tree, "the merged document will not be tagged".
 func TestOptimizeResourcesModeMergesPagesAndResources(t *testing.T) {
 	result := filepath.Join(t.TempDir(), "optimised.pdf")
 	merger := multipdf.NewPDFMergerUtility()
@@ -40,9 +43,7 @@ func TestOptimizeResourcesModeMergesPagesAndResources(t *testing.T) {
 	}
 	// PDFA3A.pdf is tagged, so what the two modes do differently shows.
 	for i := 0; i < 2; i++ {
-		if err := merger.AddSourceFile(filepath.Join(srcDir, "PDFA3A.pdf")); err != nil {
-			t.Fatal(err)
-		}
+		merger.AddSourceFile(filepath.Join(srcDir, "PDFA3A.pdf"))
 	}
 	merger.SetDestinationFileName(result)
 	if err := merger.MergeDocuments(); err != nil {
@@ -89,9 +90,7 @@ func TestMergeDocumentsTakesCompressParameters(t *testing.T) {
 		{plain, compress.NoCompression},
 	} {
 		merger := multipdf.NewPDFMergerUtility()
-		if err := merger.AddSourceFile(filepath.Join(srcDir, "jpegrgb.pdf")); err != nil {
-			t.Fatal(err)
-		}
+		merger.AddSourceFile(filepath.Join(srcDir, "jpegrgb.pdf"))
 		merger.SetDestinationFileName(c.path)
 		if err := merger.MergeDocumentsOfParameters(c.parameters); err != nil {
 			t.Fatalf("mergeDocuments: %v", err)
@@ -160,9 +159,7 @@ func TestDestinationDocumentInformationAndMetadata(t *testing.T) {
 	}
 	merger.SetDestinationMetadata(metadata)
 
-	if err := merger.AddSourceFile(filepath.Join(srcDir, "jpegrgb.pdf")); err != nil {
-		t.Fatal(err)
-	}
+	merger.AddSourceFile(filepath.Join(srcDir, "jpegrgb.pdf"))
 	merger.SetDestinationFileName(result)
 	if err := merger.MergeDocuments(); err != nil {
 		t.Fatalf("mergeDocuments: %v", err)
@@ -205,9 +202,7 @@ func mergeAcroFormTwice(t *testing.T, result string, mode multipdf.AcroFormMerge
 		t.Errorf("getAcroFormMergeMode() is %v, want %v", got, mode)
 	}
 	for i := 0; i < 2; i++ {
-		if err := merger.AddSourceFile(filepath.Join(multipdfDir, "AcroFormForMerge.pdf")); err != nil {
-			t.Fatal(err)
-		}
+		merger.AddSourceFile(filepath.Join(multipdfDir, "AcroFormForMerge.pdf"))
 	}
 	merger.SetDestinationFileName(result)
 	if err := merger.MergeDocuments(); err != nil {
@@ -415,4 +410,104 @@ func readFile(t *testing.T, path string) []byte {
 		t.Fatalf("reading %s: %v", path, err)
 	}
 	return content
+}
+
+// TestMergeDocumentsWithoutSourcesWritesNothing is the `if (sources.isEmpty())
+// return;` that mergeDocuments has in front of its mode switch since
+// PDFBOX-6299 (6c22385fe). The legacy merge had it inside its own method and
+// the optimised one did not, so that saved an empty document.
+func TestMergeDocumentsWithoutSourcesWritesNothing(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		mode multipdf.DocumentMergeMode
+	}{
+		{"legacy", multipdf.PDFBoxLegacyDocumentMode},
+		{"optimised", multipdf.OptimizeResourcesMode},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			result := filepath.Join(t.TempDir(), "nothing.pdf")
+			merger := multipdf.NewPDFMergerUtility()
+			merger.SetDocumentMergeMode(c.mode)
+			merger.SetDestinationFileName(result)
+			if err := merger.MergeDocuments(); err != nil {
+				t.Fatalf("mergeDocuments: %v", err)
+			}
+			if _, err := os.Stat(result); err == nil {
+				t.Error("a file was written for a merge of no sources")
+			}
+
+			var written bytes.Buffer
+			merger = multipdf.NewPDFMergerUtility()
+			merger.SetDocumentMergeMode(c.mode)
+			merger.SetDestinationStream(&written)
+			if err := merger.MergeDocuments(); err != nil {
+				t.Fatalf("mergeDocuments to a stream: %v", err)
+			}
+			if written.Len() != 0 {
+				t.Errorf("%d bytes were written to the stream for a merge of no sources",
+					written.Len())
+			}
+		})
+	}
+}
+
+// TestOptimizeResourcesModeTakesTheHighestVersion is 017f6640c, PDFBOX-6299:
+// the optimised merge starts from a new document, as the legacy one does, and
+// raised its version to the highest of the sources' only in the legacy one,
+// through appendDocument. The sources are given with the highest in the middle
+// so that neither the first nor the last answers.
+func TestOptimizeResourcesModeTakesTheHighestVersion(t *testing.T) {
+	dir := t.TempDir()
+	merger := multipdf.NewPDFMergerUtility()
+	merger.SetDocumentMergeMode(multipdf.OptimizeResourcesMode)
+	for i, version := range []float32{1.5, 1.7, 1.4} {
+		path := filepath.Join(dir, fmt.Sprintf("version%d.pdf", i))
+		doc := pdmodel.NewPDDocument()
+		doc.AddPage(pdmodel.NewPDPage())
+		doc.SetVersion(version)
+		if err := doc.SaveToFile(path); err != nil {
+			t.Fatal(err)
+		}
+		doc.Close()
+		merger.AddSourceFile(path)
+	}
+	result := filepath.Join(dir, "merged.pdf")
+	merger.SetDestinationFileName(result)
+	if err := merger.MergeDocuments(); err != nil {
+		t.Fatalf("mergeDocuments: %v", err)
+	}
+
+	merged := loadFile(t, result)
+	defer merged.Close()
+	if got := merged.Version(); got != 1.7 {
+		t.Errorf("the merged document has version %v, want 1.7", got)
+	}
+}
+
+// TestMergeDocumentsWithoutADestination is the IllegalStateException that
+// mergeDocuments throws since PDFBOX-6299 (72d53ca8b, 83bc088b0): "Neither
+// destination filename nor stream has been set". It is thrown before the
+// sources are looked at, so it is the answer with none as well as with some,
+// and in both modes.
+func TestMergeDocumentsWithoutADestination(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		mode multipdf.DocumentMergeMode
+	}{
+		{"legacy", multipdf.PDFBoxLegacyDocumentMode},
+		{"optimised", multipdf.OptimizeResourcesMode},
+	} {
+		for _, withSource := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s with sources %v", c.name, withSource), func(t *testing.T) {
+				merger := multipdf.NewPDFMergerUtility()
+				merger.SetDocumentMergeMode(c.mode)
+				if withSource {
+					merger.AddSourceFile(filepath.Join(srcDir, "jpegrgb.pdf"))
+				}
+				if err := merger.MergeDocuments(); !errors.Is(err, multipdf.ErrNoDestination) {
+					t.Errorf("mergeDocuments answered %v, want ErrNoDestination", err)
+				}
+			})
+		}
+	}
 }

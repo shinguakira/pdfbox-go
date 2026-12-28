@@ -48,8 +48,8 @@ func TestCreateType4FromStream(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPDFunction on a type 4 stream: %v", err)
 	}
-	if got := f.FunctionType(); got != 4 {
-		t.Fatalf("FunctionType = %d, want 4", got)
+	if _, isType4 := f.(*function.PDFunctionType4); !isType4 {
+		t.Fatalf("NewPDFunction built a %T, want a *function.PDFunctionType4", f)
 	}
 	output, err := f.Eval([]float32{0.8, 0.1})
 	if err != nil {
@@ -75,8 +75,8 @@ func TestCreateType0FromStream(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPDFunction on a type 0 stream: %v", err)
 	}
-	if got := f.FunctionType(); got != 0 {
-		t.Fatalf("FunctionType = %d, want 0", got)
+	if _, isType0 := f.(*function.PDFunctionType0); !isType0 {
+		t.Fatalf("NewPDFunction built a %T, want a *function.PDFunctionType0", f)
 	}
 	low, err := f.Eval([]float32{0})
 	if err != nil {
@@ -105,7 +105,7 @@ func TestCreateFromIndirectStream(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPDFunction on an indirect type 4 stream: %v", err)
 	}
-	if got := f.FunctionType(); got != 4 {
-		t.Errorf("FunctionType = %d, want 4", got)
+	if _, isType4 := f.(*function.PDFunctionType4); !isType4 {
+		t.Errorf("NewPDFunction built a %T, want a *function.PDFunctionType4", f)
 	}
 }

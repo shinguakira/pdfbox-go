@@ -90,8 +90,13 @@ public final class PDDeviceNAttributes
         {
             for (COSName name : colorants.keySet())
             {
-                COSBase value = colorants.getDictionaryObject(name);
-                actuals.put(name.getName(), (PDSeparation) PDColorSpace.create(value, resources));
+                COSBase value = colorants.getItem(name); // don't dereference, for resource cache
+                PDColorSpace colorspace = PDColorSpace.create(value, resources);
+                if (!(colorspace instanceof PDSeparation))
+                {
+                    throw new IOException("Illegal DeviceN colorant: " + colorspace.getName());
+                }
+                actuals.put(name.getName(), (PDSeparation) colorspace);
             }
         }
         return new COSDictionaryMap<>(actuals, colorants);

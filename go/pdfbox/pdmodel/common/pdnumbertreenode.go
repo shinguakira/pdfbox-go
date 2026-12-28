@@ -47,10 +47,21 @@ func (n *PDNumberTreeNode) Dictionary() *cos.Dictionary { return n.node }
 
 // Kids returns the child nodes, or nil where the node has no /Kids.
 func (n *PDNumberTreeNode) Kids() *COSArrayList[*PDNumberTreeNode] {
+	return n.kids(map[*cos.Array]bool{})
+}
+
+// kids is the private getKids(Set<COSArray>): a /Kids array that is in visited
+// already is a cycle, and answers nil.
+func (n *PDNumberTreeNode) kids(visited map[*cos.Array]bool) *COSArrayList[*PDNumberTreeNode] {
 	kids := n.node.GetCOSArray(cos.Kids)
 	if kids == nil {
 		return nil
 	}
+	if visited[kids] {
+		slog.Warn("pdmodel: Skip cycle in number tree")
+		return nil
+	}
+	visited[kids] = true
 	pdObjects := make([]*PDNumberTreeNode, 0, kids.Size())
 	for i := 0; i < kids.Size(); i++ {
 		base := kids.GetObject(i)
@@ -248,4 +259,41 @@ func (n *PDNumberTreeNode) setLowerLimit(lower *int) {
 	} else {
 		arr.Set(0, nil)
 	}
+}
+
+// TreeAsMap returns a flattened recursive map of the numbers on ALL levels. The
+// key is the number, and the value depends on where the node is being used. The
+// map is never nil.
+//
+// Port of PDNumberTreeNode.getTreeAsMap(), which PDFBOX-6275 introduced in
+// place of PDFMergerUtility.getNumberTreeAsMap. A /Kids array met a second time
+// is skipped (PDFBOX-6347), so kids that lead back to a node do not overflow the
+// stack.
+func (n *PDNumberTreeNode) TreeAsMap() (map[int]COSObjectable, error) {
+	return n.treeAsMap(map[*cos.Array]bool{})
+}
+
+func (n *PDNumberTreeNode) treeAsMap(visited map[*cos.Array]bool) (map[int]COSObjectable, error) {
+	own, err := n.Numbers()
+	if err != nil {
+		return nil, err
+	}
+	// must copy because the map is read only
+	numbers := make(map[int]COSObjectable, len(own))
+	for key, value := range own {
+		numbers[key] = value
+	}
+	kids := n.kids(visited)
+	if kids != nil {
+		for kid := range kids.All {
+			kidNumbers, err := kid.treeAsMap(visited)
+			if err != nil {
+				return nil, err
+			}
+			for key, value := range kidNumbers {
+				numbers[key] = value
+			}
+		}
+	}
+	return numbers, nil
 }

@@ -37,12 +37,8 @@ func TestLegacyModeMerge(t *testing.T) {
 		t.Errorf("getDestinationFileName() is %q, want %q", got, pdfOutput)
 	}
 	// Java adds the same document twice, once as a File and once by name.
-	if err := merger.AddSourceFile(toBeMerged); err != nil {
-		t.Fatal(err)
-	}
-	if err := merger.AddSourceFile(toBeMerged); err != nil {
-		t.Fatal(err)
-	}
+	merger.AddSourceFile(toBeMerged)
+	merger.AddSourceFile(toBeMerged)
 	if err := merger.MergeDocuments(); err != nil {
 		t.Fatalf("mergeDocuments: %v", err)
 	}

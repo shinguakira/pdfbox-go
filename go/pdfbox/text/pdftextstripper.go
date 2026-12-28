@@ -102,8 +102,12 @@ type PDFTextStripper struct {
 	// points it at a region's lists, and resetEngine and processPage then clear
 	// and extend whichever lists it points at, in place. A slice here would be
 	// a copy of the region's, and those changes would not reach the region.
-	charactersByArticle  *articleLists
-	characterListMapping map[string]*characterPositions
+	charactersByArticle *articleLists
+
+	// overlappingTextFilter is what the duplicate suppression remembers. Java
+	// kept the positions here, in a characterListMapping, until PDFBOX-6353
+	// moved them into a class that PDFMarkedContentExtractor shares.
+	overlappingTextFilter *overlappingTextFilter
 
 	// writePage is what ProcessPage writes the page with. Java's call is
 	// virtual and PDFTextStripperByArea overrides it; that type installs its
@@ -156,7 +160,7 @@ func NewPDFTextStripper() *PDFTextStripper {
 		spacingTolerance:     .5,
 		averageCharTolerance: .3,
 
-		characterListMapping: map[string]*characterPositions{},
+		overlappingTextFilter: newOverlappingTextFilter(),
 	}
 	s.charactersByArticle = &articleLists{}
 	s.writePage = s.WritePage
@@ -245,7 +249,7 @@ func (s *PDFTextStripper) ProcessPage(page *pdmodel.PDPage) error {
 			s.charactersByArticle.lists = append(s.charactersByArticle.lists, nil)
 		}
 	}
-	s.characterListMapping = map[string]*characterPositions{}
+	s.overlappingTextFilter.clear()
 
 	if err := s.LegacyPDFStreamEngine.ProcessPage(page); err != nil {
 		return err
@@ -673,40 +677,8 @@ func (s *PDFTextStripper) ProcessTextPosition(text *TextPosition) error {
 		}
 	}
 
-	showCharacter := true
-	if s.suppressDuplicateOverlappingText && !s.hasActualText {
-		showCharacter = false
-		textCharacter := text.Unicode()
-		textX := text.X()
-		textY := text.Y()
-		sameTextCharacters, ok := s.characterListMapping[textCharacter]
-		if !ok {
-			sameTextCharacters = &characterPositions{}
-			s.characterListMapping[textCharacter] = sameTextCharacters
-		}
-
-		// RDD - Here we compute the value that represents the end of the
-		// rendered text. This value is used to determine whether subsequent
-		// text rendered on the same line overwrites the current text.
-		//
-		// We subtract any positive padding to handle cases where extreme
-		// amounts of padding are applied, then backed off (not sure why this is
-		// done, but there are cases where the padding is on the order of 10x
-		// the character width, and the TJ just backs up to compensate after
-		// each character). Also, we subtract an amount to allow for kerning (a
-		// percentage of the width of the last character).
-		tolerance := text.Width() / float32(utf16Length(textCharacter)) / 3.0
-		// Java asks a TreeMap for subMap(textX - tolerance, textX + tolerance)
-		// and each value for subSet(textY - tolerance, textY + tolerance).
-		// characterPositions is that pair of ordered ranges; walking unordered
-		// keys answers the same question and is quadratic in the glyphs on the
-		// page, which is what made three of the corpus documents time out.
-		if !sameTextCharacters.anyWithin(textX, textY, tolerance) {
-			sameTextCharacters.add(textX, textY)
-			showCharacter = true
-		}
-	}
-
+	showCharacter := !s.suppressDuplicateOverlappingText || s.hasActualText ||
+		s.overlappingTextFilter.accept(text)
 	if !showCharacter {
 		return nil
 	}
@@ -1302,12 +1274,6 @@ func (s *PDFTextStripper) ArticleEnd() string { return s.articleEnd }
 // SetArticleEnd sets what closes an article.
 func (s *PDFTextStripper) SetArticleEnd(articleEndValue string) { s.articleEnd = articleEndValue }
 
-// clearCharacterListMapping empties what the duplicate suppression remembers,
-// which Java's processPage does before walking a page.
-func (s *PDFTextStripper) clearCharacterListMapping() {
-	s.characterListMapping = map[string]*characterPositions{}
-}
-
 // resetEngine puts the stripper back where it started, so that one stripper can
 // write out one document after another.
 //
@@ -1315,5 +1281,5 @@ func (s *PDFTextStripper) clearCharacterListMapping() {
 func (s *PDFTextStripper) resetEngine() {
 	s.currentPageNo = 1
 	s.charactersByArticle.lists = s.charactersByArticle.lists[:0]
-	s.clearCharacterListMapping()
+	s.overlappingTextFilter.clear()
 }
