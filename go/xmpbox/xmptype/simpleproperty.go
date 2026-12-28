@@ -369,12 +369,16 @@ func (d *DateType) SetValue(value any) error {
 		return fmt.Errorf("Value given is not allowed for the Date type: %T, value: %v",
 			value, value)
 	}
-	// if string object
-	if text, isText := value.(string); isText {
-		return d.setValueFromString(text)
+	switch v := value.(type) {
+	case string:
+		// if string object
+		return d.setValueFromString(v)
+	case time.Time:
+		// if Calendar: Java casts the value to Calendar here, which the
+		// isGoodDate test above has made certain of, so there is no other
+		// case for the switch to take.
+		d.setValueFromCalendar(v)
 	}
-	// if Calendar
-	d.setValueFromCalendar(value.(time.Time))
 	return nil
 }
 
