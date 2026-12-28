@@ -98,8 +98,17 @@ func isNumber(base cos.Base) bool {
 }
 
 // floatAt reads one operand as a number.
+//
+// Every processor here tests its operands with AllOperandsAre first, as Java
+// does with checkArrayTypesClass(operands, COSNumber.class), and then writes
+// (COSNumber)operands.get(i), whose cast throws ClassCastException for
+// anything else; the panic is that.
 func floatAt(operands []cos.Base, index int) float32 {
-	return operands[index].(cos.Number).FloatValue()
+	number, isNumeric := operands[index].(cos.Number)
+	if !isNumeric {
+		panic(fmt.Sprintf("graphics: operand %d is a %T, not a number", index, operands[index]))
+	}
+	return number.FloatValue()
 }
 
 // AppendRectangleToPath is re: append a rectangle to the current path.
