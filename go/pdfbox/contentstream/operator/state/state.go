@@ -24,6 +24,22 @@ func isNumber(base cos.Base) bool {
 	return ok
 }
 
+// numberAt reads one operand as a number.
+//
+// Every processor here tests its operands with AllOperandsAre first, as Java
+// does with checkArrayTypesClass(arguments, COSNumber.class), and then writes
+// (COSNumber)arguments.get(i), whose cast throws ClassCastException for
+// anything else; the panic is that. It is not the IllegalArgumentException
+// Concatenate catches, so the recover there, which takes only
+// util.ErrIllegalMatrixValues, lets it through as Java lets the cast through.
+func numberAt(arguments []cos.Base, index int) cos.Number {
+	number, isNumeric := arguments[index].(cos.Number)
+	if !isNumeric {
+		panic(fmt.Sprintf("state: operand %d is a %T, not a number", index, arguments[index]))
+	}
+	return number
+}
+
 // AddAll registers every processor in this package with the engine.
 func AddAll(context *contentstream.PDFStreamEngine) {
 	context.AddOperator(NewSave(context))
@@ -43,12 +59,12 @@ func AddAll(context *contentstream.PDFStreamEngine) {
 // matrixOf reads the first six operands as a matrix. They must all be numbers.
 func matrixOf(arguments []cos.Base) *util.Matrix {
 	return util.NewMatrixOf(
-		arguments[0].(cos.Number).FloatValue(),
-		arguments[1].(cos.Number).FloatValue(),
-		arguments[2].(cos.Number).FloatValue(),
-		arguments[3].(cos.Number).FloatValue(),
-		arguments[4].(cos.Number).FloatValue(),
-		arguments[5].(cos.Number).FloatValue(),
+		numberAt(arguments, 0).FloatValue(),
+		numberAt(arguments, 1).FloatValue(),
+		numberAt(arguments, 2).FloatValue(),
+		numberAt(arguments, 3).FloatValue(),
+		numberAt(arguments, 4).FloatValue(),
+		numberAt(arguments, 5).FloatValue(),
 	)
 }
 
@@ -159,7 +175,7 @@ func (p *SetFlatness) Process(op *operator.Operator, operands []cos.Base) error 
 	if !contentstream.AllOperandsAre(operands, isNumber) {
 		return nil
 	}
-	p.Context().GraphicsState().SetFlatness(float64(operands[0].(cos.Number).FloatValue()))
+	p.Context().GraphicsState().SetFlatness(float64(numberAt(operands, 0).FloatValue()))
 	return nil
 }
 
@@ -184,7 +200,7 @@ func (p *SetLineCapStyle) Process(op *operator.Operator, arguments []cos.Base) e
 	if !contentstream.AllOperandsAre(arguments, isNumber) {
 		return nil
 	}
-	p.Context().GraphicsState().SetLineCap(arguments[0].(cos.Number).IntValue())
+	p.Context().GraphicsState().SetLineCap(numberAt(arguments, 0).IntValue())
 	return nil
 }
 
@@ -209,7 +225,7 @@ func (p *SetLineJoinStyle) Process(op *operator.Operator, arguments []cos.Base) 
 	if !contentstream.AllOperandsAre(arguments, isNumber) {
 		return nil
 	}
-	p.Context().GraphicsState().SetLineJoin(arguments[0].(cos.Number).IntValue())
+	p.Context().GraphicsState().SetLineJoin(numberAt(arguments, 0).IntValue())
 	return nil
 }
 
@@ -234,7 +250,7 @@ func (p *SetLineMiterLimit) Process(op *operator.Operator, arguments []cos.Base)
 	if !contentstream.AllOperandsAre(arguments, isNumber) {
 		return nil
 	}
-	p.Context().GraphicsState().SetMiterLimit(arguments[0].(cos.Number).FloatValue())
+	p.Context().GraphicsState().SetMiterLimit(numberAt(arguments, 0).FloatValue())
 	return nil
 }
 
@@ -259,7 +275,7 @@ func (p *SetLineWidth) Process(op *operator.Operator, arguments []cos.Base) erro
 	if !contentstream.AllOperandsAre(arguments, isNumber) {
 		return nil
 	}
-	p.Context().GraphicsState().SetLineWidth(arguments[0].(cos.Number).FloatValue())
+	p.Context().GraphicsState().SetLineWidth(numberAt(arguments, 0).FloatValue())
 	return nil
 }
 

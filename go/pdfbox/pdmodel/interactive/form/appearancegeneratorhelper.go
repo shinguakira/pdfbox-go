@@ -391,7 +391,7 @@ func (h *appearanceGeneratorHelper) initializeAppearanceContent(
 
 		// draw the dividers for a comb field
 		if borderColour != nil && h.shallComb() {
-			maxLen := h.field.self.(*PDTextField).MaxLen()
+			maxLen := h.textField().MaxLen()
 			bbox := resolveBoundingBox(widget, appearanceStream)
 			clipRect := applyPadding(bbox, maxFloat32(defaultPadding, lineWidth/2))
 			lowerLeft := clipRect.LowerLeftX()
@@ -738,6 +738,30 @@ func (h *appearanceGeneratorHelper) isListBox() bool {
 	return isListBox
 }
 
+// textField is Java's `(PDTextField) field`, which the helper writes wherever it
+// needs the text field behind the variable text it was given. Java throws
+// ClassCastException for any other field; the port panics with the type it
+// found.
+func (h *appearanceGeneratorHelper) textField() *PDTextField {
+	textField, isTextField := h.field.self.(*PDTextField)
+	if !isTextField {
+		panic(fmt.Sprintf("form: %T is not a PDTextField", h.field.self))
+	}
+	return textField
+}
+
+// listBox is Java's `(PDListBox) field`, which the helper writes wherever it
+// needs the list box behind the variable text it was given. Java throws
+// ClassCastException for any other field; the port panics with the type it
+// found.
+func (h *appearanceGeneratorHelper) listBox() *PDListBox {
+	listBox, isListBox := h.field.self.(*PDListBox)
+	if !isListBox {
+		panic(fmt.Sprintf("form: %T is not a PDListBox", h.field.self))
+	}
+	return listBox
+}
+
 // shallComb reports whether the appearance is divided into equal cells. Java
 // declares it private.
 //
@@ -778,7 +802,7 @@ func (h *appearanceGeneratorHelper) insertGeneratedCombAppearance(
 		return nil
 	}
 	runes := []rune(h.value)
-	maxLen := h.field.self.(*PDTextField).MaxLen()
+	maxLen := h.textField().MaxLen()
 	quadding := h.field.Q()
 	numChars := min(len(runes), maxLen)
 
@@ -842,7 +866,7 @@ func (h *appearanceGeneratorHelper) insertGeneratedListboxSelectionHighlight(
 	contents *pdmodel.PDAppearanceContentStream,
 	appearanceStream *annotation.PDAppearanceStream,
 	fieldFont font.PDFont, fontSize float32) error {
-	listBox := h.field.self.(*PDListBox)
+	listBox := h.listBox()
 	indexEntries := listBox.SelectedOptionsIndex()
 	values := listBox.Value()
 	options := listBox.OptionsExportValues()
@@ -920,12 +944,12 @@ func (h *appearanceGeneratorHelper) insertGeneratedListboxAppearance(
 		return fmt.Errorf("Error: Unknown justification value:%d", q)
 	}
 
-	options := h.field.self.(*PDListBox).OptionsDisplayValues()
+	options := h.listBox().OptionsDisplayValues()
 	numOptions := len(options)
 
 	yTextPos := contentRect.UpperRightY()
 
-	topIndex := h.field.self.(*PDListBox).TopIndex()
+	topIndex := h.listBox().TopIndex()
 	ascent := fieldFont.FontDescriptor().Ascent()
 	fontBoundingBox, err := fieldFont.BoundingBox()
 	if err != nil {

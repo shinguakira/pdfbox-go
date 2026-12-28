@@ -1,6 +1,7 @@
 package color
 
 import (
+	"fmt"
 	goimage "image"
 	"math"
 
@@ -100,9 +101,15 @@ func newCIEDictionaryBasedOfName(cosName *cos.Name) pdCIEDictionaryBasedColorSpa
 func newCIEDictionaryBasedOfArray(array *cos.Array) pdCIEDictionaryBasedColorSpace {
 	c := pdCIEDictionaryBasedColorSpace{}
 	c.array = array
-	// Java casts without a check, so an array whose second entry is not a
-	// dictionary throws ClassCastException; the port panics for the same.
-	c.dictionary = array.GetObject(1).(*cos.Dictionary)
+	// The second entry has to be a dictionary; anything else panics, naming the
+	// type it found.
+	entry := array.GetObject(1)
+	dictionary, isDictionary := entry.(*cos.Dictionary)
+	if !isDictionary {
+		panic(fmt.Sprintf(
+			"color: the second entry of a CIE based colour space is a %T, not a dictionary", entry))
+	}
+	c.dictionary = dictionary
 	c.fillWhitepointCache(c.Whitepoint())
 	return c
 }

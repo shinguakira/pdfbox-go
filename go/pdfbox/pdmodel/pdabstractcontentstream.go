@@ -240,7 +240,14 @@ func (c *pdAbstractContentStream) ShowText(text string) error {
 	f := c.fontStack[len(c.fontStack)-1]
 	if c.glyphLayoutProcessor != nil && c.glyphLayoutProcessor.SupportsFont(f) {
 		fontSize := c.fontSizeStack[len(c.fontSizeStack)-1]
-		return c.glyphLayoutProcessor.ShowText(c, f.(*font.PDType0Font), fontSize, text)
+		// Java casts the font to PDType0Font without checking, so a processor that
+		// supports a font of another class throws ClassCastException; the port
+		// panics, naming the type found.
+		type0Font, isType0 := f.(*font.PDType0Font)
+		if !isType0 {
+			panic(fmt.Sprintf("pdmodel: the font is a %T, not a *font.PDType0Font", f))
+		}
+		return c.glyphLayoutProcessor.ShowText(c, type0Font, fontSize, text)
 	}
 	if err := c.showTextInternal(text); err != nil {
 		return err
@@ -466,7 +473,16 @@ func (c *pdAbstractContentStream) DrawInlineImageSized(inlineImage *image.PDInli
 		sb.WriteString("\n /D ")
 		sb.WriteString("[")
 		for i := 0; i < decodeArray.Size(); i++ {
-			sb.WriteString(strconv.Itoa(decodeArray.Get(i).(cos.Number).IntValue()))
+			// Java casts the element to COSNumber without checking, so one of
+			// another type throws ClassCastException; the port panics, naming the
+			// type found.
+			element := decodeArray.Get(i)
+			number, isNumber := element.(cos.Number)
+			if !isNumber {
+				panic(fmt.Sprintf("pdmodel: element %d of the /Decode array is a %T, not a number",
+					i, element))
+			}
+			sb.WriteString(strconv.Itoa(number.IntValue()))
 			sb.WriteString(" ")
 		}
 		sb.WriteString("]")

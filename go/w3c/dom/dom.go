@@ -8,6 +8,10 @@
 // -- are not here.
 package dom
 
+import (
+	"fmt"
+)
+
 // NodeType is what kind of node a node is.
 //
 // Port of the nodeType constants of org.w3c.dom.Node. Only the kinds this DOM
@@ -429,7 +433,15 @@ func ElementsByPath(n Node, path ...string) []*Element {
 	}
 	out := make([]*Element, 0, len(current))
 	for _, node := range current {
-		out = append(out, node.(*Element))
+		// Every node a step reaches is an element, so only the node the walk
+		// starts from, given an empty path, can be anything else. Java has no
+		// such walk, so no cast stands behind this; the panic names what was
+		// found.
+		element, isElement := node.(*Element)
+		if !isElement {
+			panic(fmt.Sprintf("dom: %T is not an element", node))
+		}
+		out = append(out, element)
 	}
 	return out
 }

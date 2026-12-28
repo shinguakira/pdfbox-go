@@ -1,6 +1,8 @@
 package form
 
 import (
+	"fmt"
+
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/cos"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/interactive/action"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/interactive/annotation"
@@ -47,12 +49,17 @@ func (f *PDTerminalField) SetActions(actions *action.PDFormFieldAdditionalAction
 // FieldFlags returns the /Ff flags of the field, or of its nearest parent that
 // has them.
 //
-// Java casts the entry to COSInteger without a check; the port asserts the same
-// way.
+// Java casts the entry to COSInteger without a check, so an entry that is
+// anything else throws ClassCastException; the port panics with the type it
+// found.
 func (f *PDTerminalField) FieldFlags() int {
 	retval := 0
 	if ff := f.FieldDictionary().GetDictionaryObject(cos.Ff); ff != nil {
-		retval = ff.(*cos.Integer).IntValue()
+		flags, isInteger := ff.(*cos.Integer)
+		if !isInteger {
+			panic(fmt.Sprintf("form: /Ff is a %T, not an integer", ff))
+		}
+		retval = flags.IntValue()
 	} else if f.Parent() != nil {
 		retval = f.Parent().FieldFlags()
 	}

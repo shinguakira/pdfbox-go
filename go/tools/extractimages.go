@@ -520,7 +520,15 @@ func asBitonal(img goimage.Image) goimage.Image {
 }
 
 // isWhitePixel reports whether a pixel is nearer white than black.
+//
+// Java copies the pixels with setRGB(x, y, image.getRGB(x, y)), so no cast
+// stands behind the conversion; GrayModel always answers a Gray, so the check
+// cannot fail.
 func isWhitePixel(img goimage.Image, x, y int) bool {
-	grey := gocolor.GrayModel.Convert(img.At(x, y)).(gocolor.Gray)
+	converted := gocolor.GrayModel.Convert(img.At(x, y))
+	grey, isGrey := converted.(gocolor.Gray)
+	if !isGrey {
+		panic(fmt.Sprintf("tools: GrayModel converted a pixel to a %T, not a Gray", converted))
+	}
 	return grey.Y >= 128
 }

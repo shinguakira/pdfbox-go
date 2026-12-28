@@ -60,7 +60,12 @@ var walkedPaths = sync.Pool{New: func() any { return new(walkedPath) }}
 // Graphics2D.fill does with its own transform. Put the result back in
 // walkedPaths once it is added.
 func walkShape(shape geom.Shape, at *geom.AffineTransform) *walkedPath {
-	p := walkedPaths.Get().(*walkedPath)
+	// Only this package fills the pool, with *walkedPath; an entry of another type
+	// is dropped rather than a reason to panic. Java has no pool.
+	p, isWalkedPath := walkedPaths.Get().(*walkedPath)
+	if !isWalkedPath {
+		p = new(walkedPath)
+	}
 	p.kinds = p.kinds[:0]
 	p.coords = p.coords[:0]
 	p.minX, p.minY = math.Inf(1), math.Inf(1)
@@ -225,14 +230,22 @@ type sizedRasterizer struct {
 }
 
 // rasterizers keeps rasterisers for the next shape.
-var rasterizers = sync.Pool{New: func() any {
+var rasterizers = sync.Pool{New: func() any { return newSizedRasterizer() }}
+
+// newSizedRasterizer is the rasteriser the pool makes when it has none to lend.
+func newSizedRasterizer() *sizedRasterizer {
 	return &sizedRasterizer{Rasterizer: raster.NewRasterizer(0, 0)}
-}}
+}
 
 // borrowRasterizer answers an empty rasteriser for a surface of the given
 // size. Put it back in rasterizers when it is done.
 func borrowRasterizer(width, height int) *sizedRasterizer {
-	r := rasterizers.Get().(*sizedRasterizer)
+	// Only this package fills the pool, with *sizedRasterizer; an entry of another
+	// type is dropped rather than a reason to panic. Java has no pool.
+	r, isSized := rasterizers.Get().(*sizedRasterizer)
+	if !isSized {
+		r = newSizedRasterizer()
+	}
 	if r.width != width || r.height != height {
 		r.SetBounds(width, height)
 		r.width, r.height = width, height

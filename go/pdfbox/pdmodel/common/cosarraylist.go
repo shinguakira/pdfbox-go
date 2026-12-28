@@ -268,13 +268,24 @@ func toCOSBase(o any) cos.Base {
 		return cos.NewStringObj(s)
 	}
 	// Java casts to COSObjectable and throws ClassCastException otherwise.
-	return o.(COSObjectable).COSObject()
+	return cosObjectableOf(o).COSObject()
+}
+
+// cosObjectableOf is the cast to COSObjectable that Java makes without
+// checking, so a value of another type throws ClassCastException there; the
+// port panics, naming the type found.
+func cosObjectableOf(o any) COSObjectable {
+	objectable, isObjectable := o.(COSObjectable)
+	if !isObjectable {
+		panic(fmt.Sprintf("common: %T is not a COSObjectable", o))
+	}
+	return objectable
 }
 
 // RemoveAll removes every element of c, and every indirect reference to one.
 func (l *COSArrayList[E]) RemoveAll(c []E) bool {
 	for _, item := range c {
-		itemCOSBase := any(item).(COSObjectable).COSObject()
+		itemCOSBase := cosObjectableOf(item).COSObject()
 		// remove all indirect objects too by dereferencing them
 		// before doing the comparison
 		for i := l.array.Size() - 1; i >= 0; i-- {
@@ -289,7 +300,7 @@ func (l *COSArrayList[E]) RemoveAll(c []E) bool {
 // RetainAll removes every element not in c.
 func (l *COSArrayList[E]) RetainAll(c []E) bool {
 	for _, item := range c {
-		itemCOSBase := any(item).(COSObjectable).COSObject()
+		itemCOSBase := cosObjectableOf(item).COSObject()
 		// remove all indirect objects too by dereferencing them
 		// before doing the comparison
 		for i := l.array.Size() - 1; i >= 0; i-- {

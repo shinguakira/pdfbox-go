@@ -16,6 +16,10 @@ var SecurityHandlerFactoryInstance = newSecurityHandlerFactory()
 // keeps a class per name and per policy class and builds one by reflection. Go
 // has no such constructor lookup, so the registry keeps the two constructor
 // functions instead; registerHandler takes them where Java takes the classes.
+//
+// Java's Constructor.newInstance throws IllegalArgumentException for a policy
+// of the wrong class; the two constructors registered here panic, naming the
+// type found, where their policy is not the one they were registered for.
 type SecurityHandlerFactory struct {
 	mu              sync.Mutex
 	nameToHandler   map[string]func() SecurityHandler
@@ -31,13 +35,21 @@ func newSecurityHandlerFactory() *SecurityHandlerFactory {
 		func() SecurityHandler { return NewStandardSecurityHandler() },
 		(&StandardProtectionPolicy{}).policyKey(),
 		func(policy ProtectionPolicy) SecurityHandler {
-			return NewStandardSecurityHandlerOfPolicy(policy.(*StandardProtectionPolicy))
+			standardPolicy, isStandard := policy.(*StandardProtectionPolicy)
+			if !isStandard {
+				panic(fmt.Sprintf("encryption: %T is not a *StandardProtectionPolicy", policy))
+			}
+			return NewStandardSecurityHandlerOfPolicy(standardPolicy)
 		})
 	f.mustRegisterHandler(PublicKeySecurityHandlerFilter,
 		func() SecurityHandler { return NewPublicKeySecurityHandler() },
 		(&PublicKeyProtectionPolicy{}).policyKey(),
 		func(policy ProtectionPolicy) SecurityHandler {
-			return NewPublicKeySecurityHandlerOfPolicy(policy.(*PublicKeyProtectionPolicy))
+			publicKeyPolicy, isPublicKey := policy.(*PublicKeyProtectionPolicy)
+			if !isPublicKey {
+				panic(fmt.Sprintf("encryption: %T is not a *PublicKeyProtectionPolicy", policy))
+			}
+			return NewPublicKeySecurityHandlerOfPolicy(publicKeyPolicy)
 		})
 	return f
 }

@@ -165,7 +165,12 @@ func (g *GlyphList) ToUnicode(name string) string {
 
 	// separate read/write cache for thread safety
 	if cached, ok := g.uniNameToUnicodeCache.Load(name); ok {
-		return cached.(string)
+		// Only this method stores into the cache, and it stores strings. An entry
+		// that is anything else counts as a miss, since the cache is only an
+		// optimisation.
+		if known, isString := cached.(string); isString {
+			return known
+		}
 	}
 
 	unicode := ""

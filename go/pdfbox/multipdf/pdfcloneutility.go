@@ -6,6 +6,7 @@
 package multipdf
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 
@@ -87,8 +88,14 @@ func (c *PDFCloneUtility) CloneDictionaryForNewDocument(base *cos.Dictionary) (*
 	if cloned == nil {
 		return nil, nil
 	}
-	// Java's cast is unchecked, and so is this assertion.
-	return cloned.(*cos.Dictionary), nil
+	// cloneForNewDocument's TCOSBASE is erased in Java, so the cast is the one the
+	// compiler puts at the call, and a clone that is not a dictionary throws
+	// ClassCastException there; the panic is that.
+	dictionary, isDictionary := cloned.(*cos.Dictionary)
+	if !isDictionary {
+		panic(fmt.Sprintf("multipdf: the clone of a dictionary is a %T, not a dictionary", cloned))
+	}
+	return dictionary, nil
 }
 
 func (c *PDFCloneUtility) cloneCOSBaseForNewDocument(base cos.Base) (cos.Base, error) {

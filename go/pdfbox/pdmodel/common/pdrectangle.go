@@ -7,6 +7,7 @@
 package common
 
 import (
+	"fmt"
 	"math"
 
 	"github.com/shinguakira/pdfbox-go/go/awt/geom"
@@ -199,9 +200,22 @@ func (r *PDRectangle) CreateRetranslatedRectangle() *PDRectangle {
 // COSArray returns the underlying array for this rectangle.
 func (r *PDRectangle) COSArray() *cos.Array { return r.rectArray }
 
+// coordinate returns the value of the element at index of the array.
+//
+// Java casts the element to COSNumber without checking, so one of another type
+// throws ClassCastException; the port panics, naming the type found.
+func (r *PDRectangle) coordinate(index int) float32 {
+	element := r.rectArray.Get(index)
+	number, isNumber := element.(cos.Number)
+	if !isNumber {
+		panic(fmt.Sprintf("common: element %d of a rectangle is a %T, not a number", index, element))
+	}
+	return number.FloatValue()
+}
+
 // LowerLeftX returns the lower left x coordinate.
 func (r *PDRectangle) LowerLeftX() float32 {
-	return r.rectArray.Get(0).(cos.Number).FloatValue()
+	return r.coordinate(0)
 }
 
 // SetLowerLeftX sets the lower left x coordinate.
@@ -212,7 +226,7 @@ func (r *PDRectangle) SetLowerLeftX(value float32) {
 
 // LowerLeftY returns the lower left y coordinate.
 func (r *PDRectangle) LowerLeftY() float32 {
-	return r.rectArray.Get(1).(cos.Number).FloatValue()
+	return r.coordinate(1)
 }
 
 // SetLowerLeftY sets the lower left y coordinate.
@@ -223,7 +237,7 @@ func (r *PDRectangle) SetLowerLeftY(value float32) {
 
 // UpperRightX returns the upper right x coordinate.
 func (r *PDRectangle) UpperRightX() float32 {
-	return r.rectArray.Get(2).(cos.Number).FloatValue()
+	return r.coordinate(2)
 }
 
 // SetUpperRightX sets the upper right x coordinate.
@@ -234,7 +248,7 @@ func (r *PDRectangle) SetUpperRightX(value float32) {
 
 // UpperRightY returns the upper right y coordinate.
 func (r *PDRectangle) UpperRightY() float32 {
-	return r.rectArray.Get(3).(cos.Number).FloatValue()
+	return r.coordinate(3)
 }
 
 // SetUpperRightY sets the upper right y coordinate.

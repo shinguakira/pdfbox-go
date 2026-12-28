@@ -49,11 +49,12 @@ func (r *PDResources) GetXObject(name *cos.Name) (common.COSObjectable, error) {
 	var xobject common.COSObjectable
 	var err error
 	value := r.get(cos.XObject, name)
-	switch {
+	// The switch is Java's value == null, value instanceof COSObject and else.
+	switch object, isObject := value.(*cos.Object); {
 	case value == nil:
 		xobject = nil
-	case isCOSObject(value):
-		xobject, err = CreateXObject(value.(*cos.Object).Object(), r)
+	case isObject:
+		xobject, err = CreateXObject(object.Object(), r)
 	default:
 		xobject, err = CreateXObject(value, r)
 	}
@@ -64,12 +65,6 @@ func (r *PDResources) GetXObject(name *cos.Name) (common.COSObjectable, error) {
 		cache.PutXObject(indirect, xobject)
 	}
 	return xobject, nil
-}
-
-// isCOSObject is Java's `value instanceof COSObject`.
-func isCOSObject(value cos.Base) bool {
-	_, ok := value.(*cos.Object)
-	return ok
 }
 
 // isAllowedCache reports whether the given XObject may be cached, which an

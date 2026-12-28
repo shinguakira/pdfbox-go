@@ -23,6 +23,7 @@ package raster
 // compositing, as it is for everything else.
 
 import (
+	"fmt"
 	goimage "image"
 	goimagecolor "image/color"
 	"math"
@@ -312,7 +313,13 @@ func (s *argbPreSource) at(x, y int) uint32 {
 		g := uint32(img.Pix[img.PixOffset(x, y)])
 		return 0xFF000000 | g<<16 | g<<8 | g
 	}
-	c := goimagecolor.NRGBAModel.Convert(s.image.At(x, y)).(goimagecolor.NRGBA)
+	// The JDK reads the pixels in C, so no Java cast stands behind this; the model
+	// always answers an NRGBA.
+	converted := goimagecolor.NRGBAModel.Convert(s.image.At(x, y))
+	c, isNRGBA := converted.(goimagecolor.NRGBA)
+	if !isNRGBA {
+		panic(fmt.Sprintf("raster: NRGBAModel converted a pixel to a %T, not an NRGBA", converted))
+	}
 	return intArgbToPre(c.A, c.R, c.G, c.B)
 }
 
