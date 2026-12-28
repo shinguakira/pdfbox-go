@@ -21,7 +21,9 @@ import (
 
 	"github.com/shinguakira/pdfbox-go/go/awt/geom"
 	pdfbox "github.com/shinguakira/pdfbox-go/go/pdfbox"
+	"github.com/shinguakira/pdfbox-go/go/pdfbox/cos"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/graphics/color"
+	pdpattern "github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/graphics/pattern"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/rendering"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/util"
 )
@@ -141,5 +143,41 @@ func TestAPageOfUncolouredPatternsRendersEachTileOnce(t *testing.T) {
 		t.Errorf("the page rendered %d tiles, want %d -- the Java renders one "+
 			"per fill for an uncoloured pattern and caches none of them",
 			got, wantTiles)
+	}
+}
+
+// TestAnUncolouredPatternUnderTwoPatternColorSpacesKeysDifferently is the
+// comparison Java makes between the two colours' own spaces. TilingPaintParameter
+// compares `this.color.getColorSpace() != other.color.getColorSpace()`, an
+// identity test, before it looks at a component. Every `cs` operator builds a
+// PDPattern of its own, so two fills made under two of them are two entries
+// even where the pattern and the components are the same, and two fills made
+// under one are one.
+func TestAnUncolouredPatternUnderTwoPatternColorSpacesKeysDifferently(t *testing.T) {
+	identity := geom.NewAffineTransform(1, 0, 0, 1, 0, 0)
+	base := aTilingPaint(t)
+	inSpace := func(space color.PDColorSpace) rendering.TilingPaint {
+		paint := base
+		paint.ColorSpace = color.DeviceRGB
+		paint.Color = color.NewPDColorOfPatternComponents([]float32{1, 0, 0},
+			cos.GetPDFName("P1"), space)
+		return paint
+	}
+
+	one := pdpattern.NewPDPatternOfColorSpace(nil, color.DeviceRGB)
+	another := pdpattern.NewPDPatternOfColorSpace(nil, color.DeviceRGB)
+
+	first, ok := tilingKeyOf(inSpace(one), identity, true)
+	if !ok {
+		t.Fatal("an uncoloured pattern has no key")
+	}
+	again, _ := tilingKeyOf(inSpace(one), identity, true)
+	if first != again {
+		t.Error("two fills under one pattern colour space key differently")
+	}
+	elsewhere, _ := tilingKeyOf(inSpace(another), identity, true)
+	if first == elsewhere {
+		t.Error("two fills under two pattern colour spaces key the same, " +
+			"which Java's equals does not")
 	}
 }

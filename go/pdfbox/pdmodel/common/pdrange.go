@@ -42,14 +42,17 @@ func (r *PDRange) COSObject() cos.Base { return r.rangeArray }
 // COSArray returns the array below this range.
 func (r *PDRange) COSArray() *cos.Array { return r.rangeArray }
 
-// Min returns the lower bound.
+// Min returns the lower bound, or 0 where the entry is not a number.
 //
-// Java casts the entry to COSNumber without a check, so a range whose array
-// holds something else throws ClassCastException; the port asserts without the
-// comma-ok and panics for the same.
+// Java cast the entry to COSNumber without a check until PDFBOX-5660, so a
+// range whose array held something else threw ClassCastException. An index
+// that is past the end of the array is still an IndexOutOfBoundsException, which
+// the port panics with too.
 func (r *PDRange) Min() float32 {
-	min := r.rangeArray.GetObject(r.startingIndex * 2).(cos.Number)
-	return min.FloatValue()
+	if min, ok := r.rangeArray.GetObject(r.startingIndex * 2).(cos.Number); ok {
+		return min.FloatValue()
+	}
+	return 0
 }
 
 // SetMin sets the lower bound.
@@ -57,10 +60,13 @@ func (r *PDRange) SetMin(min float32) {
 	r.rangeArray.Set(r.startingIndex*2, cos.NewFloat(min))
 }
 
-// Max returns the upper bound.
+// Max returns the upper bound, or 0 where the entry is not a number, as Min
+// does.
 func (r *PDRange) Max() float32 {
-	max := r.rangeArray.GetObject(r.startingIndex*2 + 1).(cos.Number)
-	return max.FloatValue()
+	if max, ok := r.rangeArray.GetObject(r.startingIndex*2 + 1).(cos.Number); ok {
+		return max.FloatValue()
+	}
+	return 0
 }
 
 // SetMax sets the upper bound.

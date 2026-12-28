@@ -93,9 +93,13 @@ func (n *Name) Name() string {
 	return string(runes)
 }
 
-// Bytes returns the raw bytes of the name.
+// Bytes returns a defensive copy of the name's bytes; never nil.
+//
+// Port of getBytes, which is `Arrays.copyOf(nameBytes, nameBytes.length)`.
 func (n *Name) Bytes() []byte {
-	return append([]byte(nil), n.nameBytes...)
+	copied := make([]byte, len(n.nameBytes))
+	copy(copied, n.nameBytes)
+	return copied
 }
 
 // IsEmpty reports whether the name is the empty string.
@@ -115,9 +119,20 @@ func (n *Name) Equals(other *Name) bool {
 	return other != nil && bytes.Equal(n.nameBytes, other.nameBytes)
 }
 
-// Compare orders names by their raw bytes, as Java's Arrays.compare does.
+// Compare orders names by their raw bytes, as Java's compareTo does.
+//
+// Java's is Arrays.compare(byte[], byte[]). It reads the bytes as signed
+// values, so a byte of 0x80 or more sorts before an ASCII one, and it answers
+// the difference of the first two bytes that differ, or of the lengths where
+// one name starts the other.
 func (n *Name) Compare(other *Name) int {
-	return bytes.Compare(n.nameBytes, other.nameBytes)
+	a, b := n.nameBytes, other.nameBytes
+	for i := 0; i < len(a) && i < len(b); i++ {
+		if a[i] != b[i] {
+			return int(int8(a[i])) - int(int8(b[i]))
+		}
+	}
+	return len(a) - len(b)
 }
 
 // String returns the Java toString form.

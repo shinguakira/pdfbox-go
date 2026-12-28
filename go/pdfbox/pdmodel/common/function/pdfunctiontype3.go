@@ -2,6 +2,7 @@ package function
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/cos"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/common"
@@ -25,11 +26,8 @@ var _ PDFunction = (*PDFunctionType3)(nil)
 
 // NewPDFunctionType3 creates a stitching function from its dictionary.
 func NewPDFunctionType3(functionStream cos.Base) *PDFunctionType3 {
-	return &PDFunctionType3{pdFunctionBase: newPDFunctionBase(functionStream)}
+	return &PDFunctionType3{pdFunctionBase: newPDFunctionBase(functionStream, "PDFunctionType3")}
 }
-
-// FunctionType returns 3.
-func (f *PDFunctionType3) FunctionType() int { return 3 }
 
 // Eval picks the partition the input falls in and evaluates its function.
 func (f *PDFunctionType3) Eval(input []float32) ([]float32, error) {
@@ -59,12 +57,19 @@ func (f *PDFunctionType3) Eval(input []float32) ([]float32, error) {
 		// This doesn't make sense but it may happen ...
 		function = f.functionsArray[0]
 		encRange := f.encodeForParameter(0)
+		if encRange == nil {
+			return nil, errors.New("Encoding range is missing for index 0")
+		}
 		x = interpolate(x, domain.Min(), domain.Max(), encRange.Min(), encRange.Max())
 	} else {
 		if f.boundsValues == nil {
 			f.boundsValues = f.Bounds().ToFloatArray()
 		}
 		boundsSize := len(f.boundsValues)
+		if boundsSize >= len(f.functionsArray) {
+			return nil, fmt.Errorf("Type 3 function has %d bounds for %d functions",
+				boundsSize, len(f.functionsArray))
+		}
 		// create a combined array containing the domain and the bounds values
 		// domain.min, bounds[0], bounds[1], ...., bounds[boundsSize-1], domain.max
 		partitionValues := make([]float32, boundsSize+2)
@@ -79,6 +84,9 @@ func (f *PDFunctionType3) Eval(input []float32) ([]float32, error) {
 					(i == partitionValuesSize-2 && floatCompare(x, partitionValues[i+1]) == 0)) {
 				function = f.functionsArray[i]
 				encRange := f.encodeForParameter(i)
+				if encRange == nil {
+					return nil, fmt.Errorf("Encoding range is missing for index %d", i)
+				}
 				x = interpolate(x, partitionValues[i], partitionValues[i+1],
 					encRange.Min(), encRange.Max())
 				break
@@ -144,6 +152,16 @@ func (f *PDFunctionType3) Encode() *cos.Array {
 	return f.encode
 }
 
-func (f *PDFunctionType3) encodeForParameter(n int) *common.PDRange {
-	return common.NewPDRangeOfIndex(f.Encode(), n)
+// encodeForParameter gets the encode for the input parameter, or nil if none is
+// set. A range takes two entries, so an /Encode that is too short for the one
+// asked for, as one of odd length is for its last half entry, has none: before
+// PDFBOX-6333 the range was made over the array whatever it held and failed on
+// the first read of it.
+func (f *PDFunctionType3) encodeForParameter(paramNum int) *common.PDRange {
+	var retval *common.PDRange
+	encodeValues := f.Encode()
+	if encodeValues != nil && encodeValues.Size() >= paramNum*2+2 {
+		retval = common.NewPDRangeOfIndex(encodeValues, paramNum)
+	}
+	return retval
 }

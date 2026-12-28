@@ -376,6 +376,10 @@ func TestInlineImages(t *testing.T) {
 		{"ID\n12345EI                               EMC", "12345", "EMC"},
 
 		// an EI inside the data is not the end of it
+		{"ID\n12EI5", "12EI5", ""},
+		{"ID\n12EI5E", "12EI5E", ""},
+		{"ID\n12EI5EQ", "12EI5EQ", ""},
+		{"ID\n12EI5I", "12EI5I", ""},
 		{"ID\n12EI5EI", "12EI5", ""},
 		{"ID\n12EI5EI ", "12EI5", ""},
 		{"ID\n12EI5EIQEI", "12EI5EIQ", ""},

@@ -35,7 +35,7 @@ import (
 // stdEncoding is Java's STD_ENCODING.
 const stdEncoding = "UTF-8"
 
-// ExtractText is the `extracttext` command.
+// ExtractText is the `export:text` command.
 type ExtractText struct {
 	streams
 	mixinStandardHelpOptions
@@ -65,8 +65,8 @@ func NewExtractText() *ExtractText {
 	return &ExtractText{encoding: stdEncoding, endPage: math.MaxInt32, startPage: 1}
 }
 
-// Name is @Command(name = "extracttext").
-func (e *ExtractText) Name() string { return "extracttext" }
+// Name is @Command(name = "export:text").
+func (e *ExtractText) Name() string { return "export:text" }
 
 // Header is @Command(header = ...).
 func (e *ExtractText) Header() string { return "Extracts the text from a PDF document" }

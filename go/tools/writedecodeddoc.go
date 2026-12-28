@@ -8,6 +8,7 @@ package tools
 // an input file at index 0, and an optional output file after it.
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"path/filepath"
@@ -19,7 +20,7 @@ import (
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/common"
 )
 
-// WriteDecodedDoc is the `writedecodeddoc` command.
+// WriteDecodedDoc is the `decode` command.
 type WriteDecodedDoc struct {
 	streams
 	mixinStandardHelpOptions
@@ -39,8 +40,8 @@ var (
 // NewWriteDecodedDoc returns the command.
 func NewWriteDecodedDoc() *WriteDecodedDoc { return &WriteDecodedDoc{} }
 
-// Name is @Command(name = "writedecodeddoc").
-func (w *WriteDecodedDoc) Name() string { return "writedecodeddoc" }
+// Name is @Command(name = "decode").
+func (w *WriteDecodedDoc) Name() string { return "decode" }
 
 // Header is @Command(header = ...).
 func (w *WriteDecodedDoc) Header() string { return "Writes a PDF document with all streams decoded" }
@@ -100,6 +101,13 @@ func (w *WriteDecodedDoc) doIt(in, out, password string, skipImages bool) error 
 	}
 	defer doc.Close()
 
+	owner, err := isOwner(doc)
+	if err != nil {
+		return err
+	}
+	if !owner {
+		return errors.New("You are only allowed to decode an encrypted document with the owner password")
+	}
 	doc.SetAllSecurityToBeRemoved(true)
 	cosDocument := doc.Document()
 	for key := range cosDocument.XRefTable() {

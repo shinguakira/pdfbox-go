@@ -22,7 +22,7 @@ func TestSubcommandNamesAreJavas(t *testing.T) {
 	// PDFDebugger, a module of its own and out of scope, and Java only adds it
 	// when the JVM is not headless.
 	built := map[string]bool{
-		"decrypt": true, "encrypt": true, "decode": true,
+		"decrypt": true, "encrypt": true, "decode": true, "decompress": true,
 		"export:images": true, "export:xmp": true, "export:text": true,
 		"export:fdf": true, "export:xfdf": true,
 		"import:fdf": true, "import:xfdf": true,
@@ -63,6 +63,53 @@ func TestSubcommandNamesAreJavas(t *testing.T) {
 	for name := range notBuilt {
 		if !recorded[name] {
 			t.Errorf("%q is neither built nor recorded as not built", name)
+		}
+	}
+}
+
+// TestCommandsAreAnnotatedAsTheirClassesAre checks the name and the header each
+// command answers to on its own, which are its @Command(name = ..., header =
+// ...) and which its usage and `-V` print. PDFBOX-6262 (fda72c494) renamed them
+// all, and the dispatcher registers the same names, so the registered name finds
+// the row -- except for ExtractXMP, whose class still says "extract:xmp" while
+// PDFBox.main registers it as "export:xmp".
+func TestCommandsAreAnnotatedAsTheirClassesAre(t *testing.T) {
+	headers := map[string]string{
+		"decrypt":       "Decrypts a PDF document",
+		"encrypt":       "Encrypts a PDF document",
+		"decode":        "Writes a PDF document with all streams decoded",
+		"decompress":    "Decompresses object streams in a PDF file.",
+		"export:images": "Extracts the images from a PDF document",
+		"export:xmp":    "Extracts the xmp stream from a PDF document",
+		"export:text":   "Extracts the text from a PDF document",
+		"export:fdf":    "Exports AcroForm form data to FDF",
+		"export:xfdf":   "Exports AcroForm form data to XFDF",
+		"import:fdf":    "Imports AcroForm form data from FDF",
+		"import:xfdf":   "Imports AcroForm form data from XFDF",
+		"overlay":       "Adds an overlay to a PDF document",
+		"render":        "Converts a PDF document to image(s)",
+		"merge":         "Merges multiple PDF documents into one",
+		"split":         "Splits a PDF document into number of new documents",
+		"fromimage":     "Creates a PDF document from images",
+		"fromtext":      "Creates a PDF document from text",
+		"version":       "Gets the version of PDFBox",
+	}
+	for _, sub := range tools.Subcommands() {
+		command := sub.New()
+		wantName := sub.Name
+		if wantName == "export:xmp" {
+			wantName = "extract:xmp"
+		}
+		if got := command.Name(); got != wantName {
+			t.Errorf("the command registered as %q is called %q, want %q", sub.Name, got, wantName)
+		}
+		wantHeader, known := headers[sub.Name]
+		if !known {
+			t.Errorf("the command registered as %q has no row here", sub.Name)
+			continue
+		}
+		if got := command.Header(); got != wantHeader {
+			t.Errorf("the header of %q is %q, want %q", sub.Name, got, wantHeader)
 		}
 	}
 }

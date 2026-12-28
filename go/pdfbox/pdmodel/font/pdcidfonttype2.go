@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/shinguakira/pdfbox-go/go/awt/geom"
+	"github.com/shinguakira/pdfbox-go/go/fontbox/cff"
 	"github.com/shinguakira/pdfbox-go/go/fontbox/ttf"
 	fontutil "github.com/shinguakira/pdfbox-go/go/fontbox/util"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/cos"
@@ -22,10 +23,22 @@ import (
 type PDCIDFontType2 struct {
 	pdCIDFont
 
-	ttf        *ttf.TrueTypeFont
-	otf        *ttf.OpenTypeFont
-	cid2gid    []int
-	cmap       ttf.CmapLookup // may be nil
+	ttf     *ttf.TrueTypeFont
+	otf     *ttf.OpenTypeFont
+	cid2gid []int
+	cmap    ttf.CmapLookup // may be nil
+
+	// isForeignCIDSubstitute is true where the substitute is CID-keyed with a
+	// different ROS: this font's CIDs are meaningless in it, glyphs are
+	// resolved via Unicode instead (only when the ordering is identity).
+	// PDFBOX-6293.
+	isForeignCIDSubstitute bool
+
+	// hasEqualName is true where the font program has the name of this font,
+	// which is what PDFBOX-6288 and PDFBOX-5384 take for the correct font.
+	hasEqualName bool
+	warnedOnce   bool
+
 	fontMatrix *util.Matrix
 	fontBBox   *fontutil.BoundingBox
 	noMapping  map[int]bool
@@ -108,7 +121,86 @@ func NewPDCIDFontType2WithFont(fontDictionary *cos.Dictionary,
 	if f.cid2gid, err = f.readCIDToGIDMap(); err != nil {
 		return nil, err
 	}
+	if !f.isEmbedded {
+		if f.isForeignCIDSubstitute, err = f.isForeignCIDFont(f.otf); err != nil {
+			return nil, err
+		}
+	}
+	if err := f.initNameEquality(); err != nil {
+		return nil, err
+	}
 	return f, nil
+}
+
+// baseFontIfPresent is Java's getBaseFont where it can be null: the name, and
+// whether the font has one. BaseFont answers "" for both a font with no
+// /BaseFont and one whose /BaseFont is the empty name, which Java tells apart.
+func (f *PDCIDFontType2) baseFontIfPresent() (string, bool) {
+	switch v := f.dict.GetDictionaryObject(cos.BaseFont).(type) {
+	case *cos.Name:
+		return v.Name(), true
+	case *cos.StringObj:
+		return v.Value(), true
+	}
+	return "", false
+}
+
+// nameSeparators takes the "," and "-" out of a name, which is Java's
+// replaceAll("[,-]", "").
+var nameSeparators = strings.NewReplacer(",", "", "-", "")
+
+// initNameEquality decides whether the font program has the name of this
+// font, which is what PDFBOX-6288 and PDFBOX-5384 trust to treat the CID as a
+// glyph index.
+func (f *PDCIDFontType2) initNameEquality() error {
+	name, hasName := f.baseFontIfPresent()
+	ttfName, err := f.ttf.Name()
+	if err != nil {
+		return err
+	}
+	// a font program without a name stands for Java's null
+	if !hasName || ttfName == "" {
+		return nil
+	}
+	if name == ttfName {
+		f.hasEqualName = true
+		return nil
+	}
+	name = nameSeparators.Replace(name)
+	ttfName = nameSeparators.Replace(ttfName)
+	// e.g. Arial/ArialMT, Tahoma,Italic/Tahoma
+	if strings.HasPrefix(ttfName, name) || strings.HasPrefix(name, ttfName) {
+		f.hasEqualName = true
+		return nil
+	}
+	if !f.isEmbedded && !f.hasEqualName {
+		slog.Debug("The names of the font and of its font program are not equal",
+			"name", name, "ttfName", ttfName)
+	}
+	return nil
+}
+
+// isForeignCIDFont reports whether the substitute is CID-keyed with an
+// Adobe-Identity-0 style ordering and a character collection other than this
+// font's, so that the CIDs of this font do not index its glyphs.
+//
+// Port of PDCIDFontType2.isForeignCIDFont (PDFBOX-6293).
+func (f *PDCIDFontType2) isForeignCIDFont(substitute *ttf.OpenTypeFont) (bool, error) {
+	if substitute == nil || !substitute.IsPostScript() {
+		return false, nil
+	}
+	cffTable, err := substitute.CFF()
+	if err != nil {
+		return false, err
+	}
+	cidKeyed, ok := cffTable.Font().(*cff.CFFCIDFont)
+	if !ok {
+		return false, nil
+	}
+	ros := f.CIDSystemInfo()
+	return cidKeyed.Ordering() == "Identity" && (ros == nil ||
+		ros.Registry() != cidKeyed.Registry() ||
+		ros.Ordering() != cidKeyed.Ordering()), nil
 }
 
 // findFontOrSubstitute returns the system font of this name, or the substitute
@@ -275,23 +367,41 @@ func (f *PDCIDFontType2) CodeToGID(code int, parent *PDType0Font) (int, error) {
 		// omit the CID2GID mapping if the embedded font is replaced by an
 		// external font
 		name := f.BaseFont()
-		// Java's && short-circuits, so getName -- which throws IOException --
-		// is only reached once the three cheap tests have passed.
-		sameFont := false
-		if f.cid2gid != nil && !f.isDamaged && name != "" {
-			ttfName, err := f.ttf.Name()
+		if f.cid2gid == nil && parent.CMap() != nil &&
+			parent.CMap().Ordering() == "Identity" && f.hasEqualName {
+			// PDFBOX-6288, PDFBOX-5384: treat CID as GID for missing fonts if
+			// we have the correct font
+			if !f.warnedOnce {
+				ttfName, err := f.ttf.Name()
+				if err != nil {
+					return 0, err
+				}
+				slog.Warn("Using non-embedded CID2GID identity for font",
+					"font", name, "ttfName", ttfName)
+				f.warnedOnce = true
+			}
+			numberOfGlyphs, err := f.ttf.NumberOfGlyphs()
 			if err != nil {
 				return 0, err
 			}
-			sameFont = name == ttfName
+			// Java answers the code here, not the CID. The two are the same
+			// under Identity-H and Identity-V and differ under any other CMap
+			// whose ordering is Identity; that looks wrong, ported as written.
+			if code < numberOfGlyphs {
+				return code, nil
+			}
+			return 0, nil
 		}
-		if sameFont {
+		// Java also tests that the name is not null, which hasEqualName, set
+		// only for a font that has one, says already.
+		if f.cid2gid != nil && !f.isDamaged && f.hasEqualName {
 			// Acrobat allows non-embedded GIDs - todo: can we find a test PDF
 			// for this?
 			// PDFBOX-5612: should happen only if it's really the same font
-			// this is not perfect, we may have to improve this because some
-			// identical fonts have different names
-			slog.Warn("Using non-embedded GIDs in font", "font", f.BaseFont())
+			if !f.warnedOnce {
+				slog.Warn("Using non-embedded GIDs in font", "font", f.BaseFont())
+				f.warnedOnce = true
+			}
 			cid := f.CodeToCID(code, parent)
 			if cid < len(f.cid2gid) {
 				return f.cid2gid[cid], nil
@@ -312,6 +422,12 @@ func (f *PDCIDFontType2) CodeToGID(code int, parent *PDType0Font) (int, error) {
 			}
 			// Acrobat is willing to use the CID as a GID, even when the font
 			// isn't embedded, see PDFBOX-2599
+			return f.CodeToCID(code, parent), nil
+		}
+		if f.otf != nil && f.otf.IsPostScript() && !f.isForeignCIDSubstitute {
+			// "Identity" is the default for CFF-based OpenTypeFonts (copied
+			// from segment below where font is embedded)
+			// PDFBOX-6251 for the file from PDFBOX-122
 			return f.CodeToCID(code, parent), nil
 		}
 		if len(utf16Units(unicode)) > 1 {
@@ -409,6 +525,19 @@ func (f *PDCIDFontType2) Encode(unicode int, parent *PDType0Font) ([]byte, error
 			}
 			cid = 0
 		}
+	} else if !strings.HasPrefix(parent.CMap().Name(), "Identity-") &&
+		strings.HasPrefix(parent.CMap().Name(), "Uni") &&
+		parent.CMapUCS2() != nil {
+		// PDFBOX-5953: predefined "Uni...-UCS2/UTF16" CMaps use the raw
+		// UTF-16BE Unicode value as their codespace/code by definition (see
+		// e.g. the UniGB-UTF16-H resource, whose begincidchar entries map
+		// codes that are themselves Unicode code points, e.g. <00a4> to a
+		// CID). Writing the substituted font's own glyph index here instead
+		// (as done below for the general case) produces a code that decodes
+		// to a wrong, essentially arbitrary character once the CID/Unicode
+		// round trip in PDCIDFontType2#codeToGID or PDType0Font#toUnicode is
+		// applied to it.
+		cid = unicode
 	} else {
 		// a non-embedded font always has a cmap (otherwise we wouldn't load it)
 		cid = f.cmap.GetGlyphID(unicode)

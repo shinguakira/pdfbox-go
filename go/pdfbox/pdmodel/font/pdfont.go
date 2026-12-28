@@ -157,6 +157,12 @@ type PDFont interface {
 	// protected abstract encode(int).
 	encodeCodePoint(unicode int) ([]byte, error)
 
+	// isEncodedViaSubstitute reports whether encodeCodePoint derives codes
+	// from a substitute font program rather than from this font's encoding, so
+	// that the codes need not exist in the PDF. Java's protected
+	// isEncodedViaSubstitute (PDFBOX-6292).
+	isEncodedViaSubstitute() bool
+
 	// base returns the shared part, which is how the concrete fonts reach it.
 	base() *pdFont
 }
@@ -186,7 +192,13 @@ type pdFont struct {
 	widthsRead       bool
 	avgFontWidth     float32
 	fontWidthOfSpace float32
-	codeToWidthMap   map[int]float32
+	codeToWidthMap   *cacheMap[float32]
+
+	// codepointToEncodingMap holds the bytes encode(int) has answered for a code
+	// point, and codepointToWidthMap the width getStringWidth has measured for
+	// one. Java's PDFont holds both, protected, for every kind of font.
+	codepointToEncodingMap *cacheMap[[]byte]
+	codepointToWidthMap    *cacheMap[float32]
 }
 
 // newPDFont returns the state of a font built from nothing, which is what a
@@ -195,9 +207,11 @@ func newPDFont() pdFont {
 	dict := cos.NewDictionary()
 	dict.SetItem(cos.Type, cos.Font)
 	return pdFont{
-		dict:             dict,
-		fontWidthOfSpace: -1,
-		codeToWidthMap:   map[int]float32{},
+		dict:                   dict,
+		fontWidthOfSpace:       -1,
+		codeToWidthMap:         newCacheMap[float32](false),
+		codepointToEncodingMap: newCacheMap[[]byte](false),
+		codepointToWidthMap:    newCacheMap[float32](false),
 	}
 }
 
@@ -210,13 +224,15 @@ func newPDFontStandard14(baseFont FontName) (pdFont, error) {
 		return pdFont{}, fmt.Errorf("font: No AFM for font %s", baseFont)
 	}
 	return pdFont{
-		dict:           dict,
-		afmStandard14:  afmStandard14,
-		fontDescriptor: buildFontDescriptor(afmStandard14),
+		dict:             dict,
+		afmStandard14:    afmStandard14,
+		fontDescriptor:   buildFontDescriptor(afmStandard14),
+		fontWidthOfSpace: -1,
 		// standard 14 fonts may be accessed concurrently, as they are
 		// singletons
-		fontWidthOfSpace: -1,
-		codeToWidthMap:   map[int]float32{},
+		codeToWidthMap:         newCacheMap[float32](true),
+		codepointToEncodingMap: newCacheMap[[]byte](true),
+		codepointToWidthMap:    newCacheMap[float32](true),
 	}, nil
 }
 
@@ -227,9 +243,11 @@ func newPDFontStandard14(baseFont FontName) (pdFont, error) {
 // Java dispatches virtually from a constructor and Go does not.
 func newPDFontFromDictionary(fontDictionary *cos.Dictionary) pdFont {
 	return pdFont{
-		dict:             fontDictionary,
-		fontWidthOfSpace: -1,
-		codeToWidthMap:   map[int]float32{},
+		dict:                   fontDictionary,
+		fontWidthOfSpace:       -1,
+		codeToWidthMap:         newCacheMap[float32](false),
+		codepointToEncodingMap: newCacheMap[[]byte](false),
+		codepointToWidthMap:    newCacheMap[float32](false),
 	}
 }
 
@@ -333,6 +351,13 @@ func (f *pdFont) Equals(other PDFontLike) bool {
 // base returns the shared part of the font.
 func (f *pdFont) base() *pdFont { return f }
 
+// isEncodedViaSubstitute is false unless a font says otherwise: encode answers
+// from the font's own encoding. Only a Type 0 font over a substitute reads the
+// codes out of that substitute instead.
+//
+// Port of PDFont.isEncodedViaSubstitute (PDFBOX-6292).
+func (f *pdFont) isEncodedViaSubstitute() bool { return false }
+
 // PositionVector panics: a horizontally set font has no position vector.
 func (f *pdFont) PositionVector(code int) util.Vector {
 	panic("Horizontal fonts have no position vector")
@@ -351,7 +376,7 @@ func (f *pdFont) Displacement(code int) (util.Vector, error) {
 
 // Width returns how far the pen moves after the given glyph.
 func (f *pdFont) Width(code int) (float32, error) {
-	if width, ok := f.codeToWidthMap[code]; ok {
+	if width, ok := f.codeToWidthMap.get(code); ok {
 		return width, nil
 	}
 
@@ -374,13 +399,13 @@ func (f *pdFont) Width(code int) (float32, error) {
 			if w := f.getWidths()[idx]; w != nil {
 				width = *w
 			}
-			f.codeToWidthMap[code] = width
+			f.codeToWidthMap.put(code, width)
 			return width, nil
 		}
 		if fd := f.self.FontDescriptor(); fd != nil {
 			// get entry from /MissingWidth entry
 			width := fd.MissingWidth()
-			f.codeToWidthMap[code] = width
+			f.codeToWidthMap.put(code, width)
 			return width, nil
 		}
 	}
@@ -388,7 +413,7 @@ func (f *pdFont) Width(code int) (float32, error) {
 	// standard 14 font widths are specified by an AFM
 	if f.self.IsStandard14() {
 		width := f.self.standard14Width(code)
-		f.codeToWidthMap[code] = width
+		f.codeToWidthMap.put(code, width)
 		return width, nil
 	}
 
@@ -398,7 +423,7 @@ func (f *pdFont) Width(code int) (float32, error) {
 	if err != nil {
 		return 0, err
 	}
-	f.codeToWidthMap[code] = width
+	f.codeToWidthMap.put(code, width)
 	return width, nil
 }
 
@@ -419,24 +444,41 @@ func (f *pdFont) Encode(text string) ([]byte, error) {
 
 // StringWidth returns how wide the given text is in this font.
 func (f *pdFont) StringWidth(text string) (float32, error) {
-	b, err := f.Encode(text)
-	if err != nil {
-		return 0, err
-	}
-	in := bytes.NewReader(b)
 	var width float32
-	for in.Len() > 0 {
-		code, err := f.self.ReadCode(in)
-		if err != nil {
-			return 0, err
+	for _, r := range text {
+		codePoint := int(r)
+		codePointWidth, ok := f.codepointToWidthMap.get(codePoint)
+		if !ok {
+			encoded, err := f.self.encodeCodePoint(codePoint)
+			if err != nil {
+				return 0, err
+			}
+			for _, value := range encoded {
+				// skip ReadCode as it simply reads the next int value in most
+				// cases
+				w, err := f.self.Width(int(value))
+				if err != nil {
+					return 0, err
+				}
+				codePointWidth += w
+			}
+			f.codepointToWidthMap.put(codePoint, codePointWidth)
 		}
-		w, err := f.self.Width(code)
-		if err != nil {
-			return 0, err
-		}
-		width += w
+		width += codePointWidth
 	}
 	return width, nil
+}
+
+// ReadCode reads one character code from the stream. It is the next byte, or -1
+// at the end of the stream, which is what Java's InputStream.read returns
+// without throwing. Only a Type 0 font reads its codes any other way.
+func (f *pdFont) ReadCode(in *bytes.Reader) (int, error) {
+	// implementation that works for most of the different kind of fonts
+	b, err := in.ReadByte()
+	if err != nil {
+		return -1, nil
+	}
+	return int(b), nil
 }
 
 // AverageFontWidth returns the average width of the glyphs.
@@ -560,9 +602,14 @@ func (f *pdFont) SpaceWidth() float32 {
 		// or if encoding isn't implemented". A Type 3 font's encode throws the
 		// second outright, so the recover is not an edge case: it is the
 		// ordinary path for every Type 3 font.
-		if width, err := f.stringWidthOfSpace(); err == nil {
-			// PDFBOX-5920: try with encoding, which gets the correct code
-			f.fontWidthOfSpace = width
+		//
+		// PDFBOX-6292: not where encode answers with the glyph indexes of a
+		// substitute, which say nothing about which code of the PDF is a space.
+		if !f.self.isEncodedViaSubstitute() {
+			if width, err := f.stringWidthOfSpace(); err == nil {
+				// PDFBOX-5920: try with encoding, which gets the correct code
+				f.fontWidthOfSpace = width
+			}
 		}
 		if f.fontWidthOfSpace <= 0 {
 			width, err := f.self.Width(32)

@@ -907,9 +907,9 @@ func (p *PDWindowsLaunchParams) Operation() string {
 
 // SetOperation sets the /O entry.
 //
-// Java writes /D, which is the directory, where Operation reads /O, so setting
-// the operation overwrote the directory and left the operation unset. See
-// migration/JAVA-BUGS.md 36.
+// Java writes /O since PDFBOX-6321. It wrote /D, which is the directory, where
+// Operation reads /O, so setting the operation overwrote the directory and left
+// the operation unset.
 func (p *PDWindowsLaunchParams) SetOperation(op string) { p.Params.SetString(cos.O, op) }
 
 // ExecuteParam returns the /P entry.

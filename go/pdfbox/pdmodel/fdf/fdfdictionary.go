@@ -186,6 +186,24 @@ func (d *FDFDictionary) ID() *cos.Array { return d.fdf.GetCOSArray(cos.ID) }
 // SetID sets the /ID of the source file.
 func (d *FDFDictionary) SetID(id *cos.Array) { d.fdf.SetItem(cos.ID, id) }
 
+// dictionaryAt is `(COSDictionary) array.getObject(i)`, which the list getters
+// of FDFDictionary, FDFField, FDFPage and FDFTemplate write over their arrays.
+// The cast lets through null, which is what getObject answers for the null
+// object, and a COSStream, which is a COSDictionary. It throws
+// ClassCastException for anything else, and this panics for the same entries.
+func dictionaryAt(array *cos.Array, index int) *cos.Dictionary {
+	switch entry := array.GetObject(index).(type) {
+	case nil:
+		return nil
+	case *cos.Dictionary:
+		return entry
+	case *cos.Stream:
+		return &entry.Dictionary
+	default:
+		panic(fmt.Sprintf("class %T cannot be cast to class COSDictionary", entry))
+	}
+}
+
 // Fields returns the fields, or nil where there are none.
 //
 // The list is backed by the fields array, so adding to it or deleting from it
@@ -196,7 +214,7 @@ func (d *FDFDictionary) Fields() *common.COSArrayList[*FDFField] {
 	if fieldArray != nil {
 		fields := make([]*FDFField, 0, fieldArray.Size())
 		for i := 0; i < fieldArray.Size(); i++ {
-			fields = append(fields, NewFDFFieldOf(fieldArray.GetObject(i).(*cos.Dictionary)))
+			fields = append(fields, NewFDFFieldOf(dictionaryAt(fieldArray, i)))
 		}
 		retval = common.NewCOSArrayListOf(fields, fieldArray)
 	}
@@ -220,22 +238,16 @@ func (d *FDFDictionary) SetStatus(status string) { d.fdf.SetString(cos.Status, s
 // The list is backed by the pages array, so adding to it or deleting from it
 // changes the document too.
 //
-// Java reads each entry with COSArray.get rather than getObject, so an entry
-// written as an indirect reference raises ClassCastException. Read with
-// GetObject, which is what Fields, Annotations and FDFField.Kids all use. See
-// migration/JAVA-BUGS.md 45.
+// Java reads each entry with COSArray.getObject since PDFBOX-6321. It read with
+// get before, so an entry written as an indirect reference raised
+// ClassCastException.
 func (d *FDFDictionary) Pages() *common.COSArrayList[*FDFPage] {
 	var retval *common.COSArrayList[*FDFPage]
 	pageArray := d.fdf.GetCOSArray(cos.Pages)
 	if pageArray != nil {
 		pages := make([]*FDFPage, 0, pageArray.Size())
 		for i := 0; i < pageArray.Size(); i++ {
-			dictionary, isDictionary := pageArray.GetObject(i).(*cos.Dictionary)
-			if !isDictionary {
-				panic(fmt.Sprintf("fdf: %T cannot be cast to COSDictionary",
-					pageArray.GetObject(i)))
-			}
-			pages = append(pages, NewFDFPageOf(dictionary))
+			pages = append(pages, NewFDFPageOf(dictionaryAt(pageArray, i)))
 		}
 		retval = common.NewCOSArrayListOf(pages, pageArray)
 	}
@@ -270,7 +282,7 @@ func (d *FDFDictionary) Annotations() (*common.COSArrayList[FDFAnnotation], erro
 	if annotArray != nil {
 		annots := make([]FDFAnnotation, 0, annotArray.Size())
 		for i := 0; i < annotArray.Size(); i++ {
-			annot, err := CreateFDFAnnotation(annotArray.GetObject(i).(*cos.Dictionary))
+			annot, err := CreateFDFAnnotation(dictionaryAt(annotArray, i))
 			if err != nil {
 				return nil, err
 			}
@@ -308,6 +320,10 @@ func (d *FDFDictionary) SetTarget(target string) { d.fdf.SetString(cos.Target, t
 //
 // The list is backed by the array, so adding to it or deleting from it changes
 // the document too.
+//
+// Java reads each entry with COSArray.getObject since PDFBOX-6321, the same
+// change as in Pages. It read with get before, so an entry written as an
+// indirect reference was not a file specification.
 func (d *FDFDictionary) EmbeddedFDFs() (
 	*common.COSArrayList[filespecification.PDFileSpecification], error) {
 	var retval *common.COSArrayList[filespecification.PDFileSpecification]
@@ -315,7 +331,7 @@ func (d *FDFDictionary) EmbeddedFDFs() (
 	if embeddedArray != nil {
 		embedded := make([]filespecification.PDFileSpecification, 0, embeddedArray.Size())
 		for i := 0; i < embeddedArray.Size(); i++ {
-			fs, err := filespecification.CreateFS(embeddedArray.Get(i))
+			fs, err := filespecification.CreateFS(embeddedArray.GetObject(i))
 			if err != nil {
 				return nil, err
 			}

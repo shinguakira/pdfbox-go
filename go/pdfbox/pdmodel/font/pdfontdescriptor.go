@@ -424,23 +424,16 @@ func (d *PDFontDescriptor) setPDStream(key *cos.Name, stream *common.PDStream) {
 // Panose returns the PANOSE classification of the font, or nil where the
 // descriptor gives none.
 //
-// JAVA-BUGS 14: a /Style dictionary with no /Panose entry makes Java
-// throw NullPointerException rather than returning null. The port answers nil,
-// which is what the method answers for every other shape it cannot read.
+// Java checks that the entry is a COSString since PDFBOX-6321; it cast it
+// without checking before, and a /Style with no /Panose threw.
 func (d *PDFontDescriptor) Panose() *PDPanose {
 	style := d.dic.GetCOSDictionary(cos.Style)
 	if style != nil {
-		// Java casts without checking, so a /Style with no /Panose throws.
-		// The method answers null for a descriptor with no /Style at all, one
-		// line above, and for a /Panose too short, two lines below. See
-		// migration/JAVA-BUGS.md 14.
-		panose, isString := style.GetDictionaryObject(cos.Panose).(*cos.StringObj)
-		if !isString {
-			return nil
-		}
-		bytes := panose.Bytes()
-		if len(bytes) >= PanoseLength {
-			return NewPDPanose(bytes)
+		if panose, isString := style.GetDictionaryObject(cos.Panose).(*cos.StringObj); isString {
+			bytes := panose.Bytes()
+			if len(bytes) >= PanoseLength {
+				return NewPDPanose(bytes)
+			}
 		}
 	}
 	return nil

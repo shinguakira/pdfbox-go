@@ -13,7 +13,8 @@ import (
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/common"
 )
 
-// ExtractXMP is the `extractxmp` command.
+// ExtractXMP is the `extract:xmp` command, which the dispatcher registers as
+// `export:xmp`.
 type ExtractXMP struct {
 	streams
 	mixinStandardHelpOptions
@@ -30,8 +31,9 @@ var _ Command = (*ExtractXMP)(nil)
 // NewExtractXMP returns the command.
 func NewExtractXMP() *ExtractXMP { return &ExtractXMP{} }
 
-// Name is @Command(name = "extractxmp").
-func (e *ExtractXMP) Name() string { return "extractxmp" }
+// Name is @Command(name = "extract:xmp"), which PDFBox.main does not use: it
+// registers the class as "export:xmp".
+func (e *ExtractXMP) Name() string { return "extract:xmp" }
 
 // Header is @Command(header = ...).
 func (e *ExtractXMP) Header() string { return "Extracts the xmp stream from a PDF document" }

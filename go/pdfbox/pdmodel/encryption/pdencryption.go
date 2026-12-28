@@ -67,9 +67,9 @@ func (e *PDEncryption) SetSecurityHandler(securityHandler SecurityHandler) {
 
 // HasSecurityHandler reports whether the document has a security handler.
 //
-// JAVA-BUGS 24: Java returns `securityHandler == null`, so the method answers
-// the opposite of its name. Nothing in either tree calls it, which is why
-// nobody has noticed.
+// Java returns `securityHandler != null` since PDFBOX-6313. It returned
+// `securityHandler == null` before, so the method answered the opposite of its
+// name.
 func (e *PDEncryption) HasSecurityHandler() bool { return e.securityHandler != nil }
 
 // COSObject returns the dictionary.
@@ -217,11 +217,12 @@ func (e *PDEncryption) SetRecipients(recipients [][]byte) {
 // RecipientsLength returns the number of recipients contained in the Recipients
 // field of the dictionary.
 func (e *PDEncryption) RecipientsLength() int {
-	// JAVA-BUGS 25: Java casts the item to a COSArray without checking and
-	// calls size on it, so a document with no /Recipients -- every
-	// password-encrypted one -- gets a NullPointerException rather than zero.
-	array, isArray := e.dictionary.GetItem(cos.Recipients).(*cos.Array)
-	if !isArray {
+	// Java reads the entry with getCOSArray since PDFBOX-6321, which resolves an
+	// indirect reference and answers null for a missing entry. It cast the raw
+	// item before, so a document with no /Recipients -- every
+	// password-encrypted one -- got a NullPointerException rather than zero.
+	array := e.dictionary.GetCOSArray(cos.Recipients)
+	if array == nil {
 		return 0
 	}
 	return array.Size()

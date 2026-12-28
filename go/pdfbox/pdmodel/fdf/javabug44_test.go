@@ -13,23 +13,22 @@ import (
 
 // TestFreeTextRotationRoundTrip is the defect.
 //
-// The expected value is what was set, written out as the sibling
-// `Justification` writes its own integer entry -- `/Rotate` is a number in the
+// The expected value is what was set -- `/Rotate` is a number in the
 // specification, and the XFDF `rotation` attribute the constructor reads is
 // parsed with `Atoi`, so the setter is the half that is right.
 func TestFreeTextRotationRoundTrip(t *testing.T) {
 	annotation := fdf.NewFDFAnnotationFreeText()
 	annotation.SetRotation(90)
 
-	if got := annotation.Rotation(); got != "90" {
-		t.Errorf("Rotation() = %q, want %q", got, "90")
+	if got := annotation.Rotation(); got != 90 {
+		t.Errorf("Rotation() = %d, want %d", got, 90)
 	}
 }
 
 // TestFreeTextRotationOfNothing is the annotation that has no /Rotate, which
 // reads as the zero the sibling getter also defaults to.
 func TestFreeTextRotationOfNothing(t *testing.T) {
-	if got := fdf.NewFDFAnnotationFreeText().Rotation(); got != "0" {
-		t.Errorf("Rotation() of a fresh annotation = %q, want %q", got, "0")
+	if got := fdf.NewFDFAnnotationFreeText().Rotation(); got != 0 {
+		t.Errorf("Rotation() of a fresh annotation = %d, want %d", got, 0)
 	}
 }

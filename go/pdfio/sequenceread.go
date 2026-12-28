@@ -136,13 +136,10 @@ func (s *SequenceRead) Read(p []byte) (int, error) {
 		return 0, io.EOF
 	}
 
-	// Java adds the -1 that read() answers at the end of a source into its
-	// running total, so a read that ends that way reports fewer bytes than it
-	// produced and, on the next pass, writes back over bytes it already
-	// delivered. It is reachable: a RandomAccessReadView can declare a length
-	// its source cannot supply, and then the sequence asks for bytes no source
-	// has. The port stops on a non-positive inner read instead, which is what
-	// the entry's "what correct would be" says; see migration/JAVA-BUGS.md 3.
+	// A RandomAccessReadView can declare a length its source cannot supply, and
+	// then the sequence asks for bytes no source has. The loop stops on the -1
+	// a source answers there instead of adding it to the total, as Java does
+	// since PDFBOX-6374.
 	r, err := s.currentReader()
 	if err != nil {
 		return 0, err
@@ -157,21 +154,18 @@ func (s *SequenceRead) Read(p []byte) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		n, err := readOrMinusOne(r, p[bytesRead:maxAvail])
+		br, err := readOrMinusOne(r, p[bytesRead:maxAvail])
 		if err != nil {
 			return 0, err
 		}
-		if n <= 0 {
-			// Nothing more to be had, whatever the declared lengths say. Java
-			// adds this to the total; see the comment above.
+		if br == -1 {
 			break
 		}
-		bytesRead += n
+		bytesRead += br
 	}
 
-	// Java's `currentPosition += bytesRead` runs unconditionally, so a read that
-	// ended on a -1 moved the cursor backwards as well as under-reporting. It
-	// cannot end that way here.
+	// Java's `currentPosition += bytesRead` runs unconditionally, so a first read
+	// that answers -1 moves the cursor back by one. It does here too.
 	s.position += int64(bytesRead)
 	if bytesRead < 0 {
 		return 0, io.EOF

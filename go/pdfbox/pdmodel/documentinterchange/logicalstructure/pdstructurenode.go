@@ -155,11 +155,11 @@ func (n *PDStructureNode) InsertObjectableBefore(newKid common.COSObjectable, re
 // InsertBeforeBase inserts a COS object before the given child, which is Java's
 // protected insertBefore(COSBase, Object).
 //
-// Java takes the index of refKid without checking it, so a refKid the /K array
-// does not hold — including any marked-content identifier, which getKids
-// returns as an Integer and so never converts to a COSBase — gives -1 and
-// throws. Nothing is inserted for one that is not there, which is what the
-// single-kid branch below already does. See migration/JAVA-BUGS.md 39.
+// Java checks the index of refKid since PDFBOX-6321. It took it without
+// checking, so a refKid the /K array does not hold — including any
+// marked-content identifier, which getKids returns as an Integer and so never
+// converts to a COSBase — gave -1 and threw. Nothing is inserted for one that
+// is not there, which is what the single-kid branch below already does.
 func (n *PDStructureNode) InsertBeforeBase(newKid cos.Base, refKid any) {
 	if newKid == nil || refKid == nil {
 		return

@@ -26,7 +26,7 @@ var _ PDFunction = (*PDFunctionType4)(nil)
 
 // NewPDFunctionType4 parses a calculator function out of its stream.
 func NewPDFunctionType4(functionStream cos.Base) (*PDFunctionType4, error) {
-	f := &PDFunctionType4{pdFunctionBase: newPDFunctionBase(functionStream)}
+	f := &PDFunctionType4{pdFunctionBase: newPDFunctionBase(functionStream, "PDFunctionType4")}
 	strm := f.PDStream()
 	var bytes []byte
 	if strm != nil {
@@ -43,9 +43,6 @@ func NewPDFunctionType4(functionStream cos.Base) (*PDFunctionType4, error) {
 	return f, nil
 }
 
-// FunctionType returns 4.
-func (f *PDFunctionType4) FunctionType() int { return 4 }
-
 // Eval runs the calculator program.
 func (f *PDFunctionType4) Eval(input []float32) ([]float32, error) {
 	// Setup the input values
@@ -60,10 +57,11 @@ func (f *PDFunctionType4) Eval(input []float32) ([]float32, error) {
 	//
 	// PDFBOX-6320: the EmptyStackException and the ClassCastException a program
 	// can raise become an IOException here, which every caller on the paint path
-	// already handles; before that commit they went past all of them. The
-	// unchecked failures upstream left alone still do: `rangecheck`, a negative
-	// `sqrt`, an unknown operator, a token that is not a number, and the too
-	// few output values below.
+	// already handles; before that commit they went past all of them. So does
+	// the IllegalStateException of the limits on the nesting, the executed
+	// instructions and the stack (PDFBOX-6362). The unchecked failures upstream
+	// left alone still do: `rangecheck`, a negative `sqrt`, an unknown operator,
+	// a token that is not a number, and the too few output values below.
 	if err := executeType4(f.instructions, context); err != nil {
 		return nil, err
 	}
@@ -88,11 +86,12 @@ func (f *PDFunctionType4) Eval(input []float32) ([]float32, error) {
 	return outputValues, nil
 }
 
-// executeType4 runs a calculator program and returns the two failures
-// PDFBOX-6320 catches -- EmptyStackException and ClassCastException, which the
-// port raises as panics wrapping type4.ErrEmptyStack and type4.ErrWrongType --
-// as an error. Anything else is re-panicked, because the Java leaves it
-// unchecked and eval's callers are not written for it.
+// executeType4 runs a calculator program and returns the three failures
+// PDFBOX-6320 and PDFBOX-6362 catch -- EmptyStackException, ClassCastException
+// and IllegalStateException, which the port raises as panics wrapping
+// type4.ErrEmptyStack, type4.ErrWrongType and type4.ErrIllegalState -- as an
+// error. Anything else is re-panicked, because the Java leaves it unchecked and
+// eval's callers are not written for it.
 func executeType4(instructions *type4.InstructionSequence, context *type4.ExecutionContext) (err error) {
 	defer func() {
 		recovered := recover()
@@ -101,7 +100,8 @@ func executeType4(instructions *type4.InstructionSequence, context *type4.Execut
 		}
 		failure, isError := recovered.(error)
 		if isError && (errors.Is(failure, type4.ErrEmptyStack) ||
-			errors.Is(failure, type4.ErrWrongType)) {
+			errors.Is(failure, type4.ErrWrongType) ||
+			errors.Is(failure, type4.ErrIllegalState)) {
 			err = failure
 			return
 		}

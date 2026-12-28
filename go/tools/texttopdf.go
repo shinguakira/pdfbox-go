@@ -41,7 +41,7 @@ var pageSizes = map[string]*common.PDRectangle{
 	"A6":     common.A6,
 }
 
-// TextToPDF is the `texttopdf` command.
+// TextToPDF is the `fromtext` command.
 type TextToPDF struct {
 	streams
 	mixinStandardHelpOptions
@@ -85,8 +85,8 @@ func NewTextToPDF() *TextToPDF {
 	}
 }
 
-// Name is @Command(name = "texttopdf").
-func (t *TextToPDF) Name() string { return "texttopdf" }
+// Name is @Command(name = "fromtext").
+func (t *TextToPDF) Name() string { return "fromtext" }
 
 // Header is @Command(header = ...).
 func (t *TextToPDF) Header() string { return "Creates a PDF document from text" }

@@ -36,15 +36,19 @@ func (LZW) Decode(w io.Writer, r io.Reader, parameters *cos.Dictionary,
 		earlyChange = decodeParams.GetIntDefault(cos.EarlyChange, 1) != 0
 	}
 
-	// Java wraps the destination in a predictor stream and pushes into it; the
-	// port decodes into a buffer and pulls the predictor over it, the way the
-	// flate filter does.
+	// Java wraps the destination in a predictor stream, which refuses the
+	// parameters it cannot decode, and only then starts on the codes. It pushes
+	// into the stream; the port decodes into a buffer and pulls the predictor
+	// over it, the way the flate filter does.
+	predictor, err := wrapPredictor(readPredictorParams(readOnly(decodeParams)))
+	if err != nil {
+		return result, err
+	}
 	var raw bytes.Buffer
 	if err := doLZWDecode(&raw, r, earlyChange); err != nil {
 		return result, err
 	}
-	if err := decodePredictor(w, bytes.NewReader(raw.Bytes()),
-		readPredictorParams(readOnly(decodeParams))); err != nil {
+	if err := predictor.decode(w, bytes.NewReader(raw.Bytes())); err != nil {
 		return result, err
 	}
 	return result, nil
@@ -204,18 +208,10 @@ func (LZW) Encode(w io.Writer, rawData io.Reader, parameters *cos.Dictionary) er
 
 // findPatternCode returns the code of a pattern already in the table, or -1.
 //
-// Port of LZWFilter.findPatternCode. Java's first branch returns the byte
-// itself for a pattern of one, and a Java byte is signed, so it comes back
-// negative from 0x80 up where the comment says the index matches the value;
-// nothing reaches it, because encode only asks about patterns of two or more.
-// Read unsigned here, which is the mask the encoder's other single-byte code
-// writes. See migration/JAVA-BUGS.md 28.
+// Port of LZWFilter.findPatternCode. Java had a first branch for a pattern of
+// one byte, which returned the byte itself, signed; PDFBOX-6321 removed it,
+// because encode only asks about patterns of two or more.
 func findPatternCode(codeTable [][]byte, pattern []byte) int {
-	// for the first 256 entries, index matches value
-	if len(pattern) == 1 {
-		return int(pattern[0])
-	}
-
 	// no need to test the first 256 + 2 entries against longer patterns
 	for i := 257; i < len(codeTable); i++ {
 		if bytes.Equal(codeTable[i], pattern) {

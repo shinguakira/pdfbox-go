@@ -17,15 +17,12 @@ import (
 // Port of the abstract org.apache.pdfbox.pdmodel.common.function.PDFunction:
 // an interface plus the embedded pdFunctionBase below, which is how the port
 // takes every abstract class.
+//
+// getFunctionType, which returned the type of the function, is not ported:
+// PDFBOX-6280 deprecated it and then removed it, because it violates the
+// interface segregation principle and nothing used it.
 type PDFunction interface {
 	common.COSObjectable
-
-	// FunctionType returns the type of this function: 0 sampled, 2
-	// exponential, 3 stitching, 4 PostScript calculator.
-	//
-	// PDFunctionTypeIdentity has no type and panics, as Java throws
-	// UnsupportedOperationException there.
-	FunctionType() int
 
 	// Eval evaluates the function for the given input.
 	Eval(input []float32) ([]float32, error)
@@ -56,11 +53,17 @@ type pdFunctionBase struct {
 	rangeArray           *cos.Array
 	numberOfInputValues  int
 	numberOfOutputValues int
+
+	// typeName is the simple name of the Java class this base is embedded in,
+	// which COSDictionary has to name in its message, where Java asks the object
+	// for getClass().getSimpleName(); a Go base cannot see the type around it.
+	typeName string
 }
 
-// newPDFunctionBase is Java's protected PDFunction(COSBase) constructor.
-func newPDFunctionBase(function cos.Base) pdFunctionBase {
-	b := pdFunctionBase{numberOfInputValues: -1, numberOfOutputValues: -1}
+// newPDFunctionBase is Java's protected PDFunction(COSBase) constructor, with
+// the simple name of the Java class that calls it.
+func newPDFunctionBase(function cos.Base, typeName string) pdFunctionBase {
+	b := pdFunctionBase{numberOfInputValues: -1, numberOfOutputValues: -1, typeName: typeName}
 	switch f := function.(type) {
 	case *cos.Stream:
 		b.functionStream = common.NewPDStream(f)
@@ -71,18 +74,35 @@ func newPDFunctionBase(function cos.Base) pdFunctionBase {
 	return b
 }
 
-// COSObject returns the dictionary below this function.
-func (b *pdFunctionBase) COSObject() cos.Base { return b.COSDictionary() }
-
-// COSDictionary returns the dictionary below this function.
+// COSObject returns what Java's getCOSObject returns: the stream where the
+// function is one, and the dictionary where it is not.
 //
-// Java's getCOSObject is final and returns the stream's dictionary where the
-// function is a stream. PDFunctionTypeIdentity passes null to the constructor
-// and so has neither, which its own TODO in the Java calls out; the port
-// returns nil there rather than dereferencing.
+// Java's getCOSObject is declared to return a COSDictionary, and COSStream is
+// one, so a function built over a stream answers the COSStream itself. A Go
+// *cos.Stream embeds a dictionary without being one, so the dictionary
+// COSDictionary returns is not the stream; the callers that store this in
+// another dictionary, as Java's setItem(key, COSObjectable) does, need the
+// stream, or what they store has no data.
+func (b *pdFunctionBase) COSObject() cos.Base {
+	if b.functionStream != nil {
+		return b.functionStream.Stream()
+	}
+	return b.COSDictionary()
+}
+
+// COSDictionary returns the dictionary below this function, which is the
+// stream's where the function is a stream.
+//
+// PDFunctionTypeIdentity passes null to the constructor and so has neither a
+// stream nor a dictionary; since PDFBOX-5660 Java's getCOSObject, which is
+// final, throws UnsupportedOperationException there where it returned null and
+// left the caller to throw NullPointerException. It is unchecked, so the port
+// panics.
 func (b *pdFunctionBase) COSDictionary() *cos.Dictionary {
 	if b.functionStream != nil {
 		return &b.functionStream.Stream().Dictionary
+	} else if b.functionDictionary == nil {
+		panic("No dictionary available in " + b.typeName)
 	}
 	return b.functionDictionary
 }
@@ -176,9 +196,23 @@ func (b *pdFunctionBase) NumberOfOutputParameters() int {
 	return b.numberOfOutputValues
 }
 
-// RangeForOutput returns the range of output n.
+// RangeForOutput returns the range of output n. It never returns nil: if there
+// is no /Range, it is the range 0 to 0.
 func (b *pdFunctionBase) RangeForOutput(n int) *common.PDRange {
-	return common.NewPDRangeOfIndex(b.rangeValues(), n)
+	rangeValues := b.rangeValues()
+	if rangeValues == nil {
+		return zeroRange()
+	}
+	return common.NewPDRangeOfIndex(rangeValues, n)
+}
+
+// zeroRange is the range 0 to 0, which RangeForOutput and DomainForInput answer
+// where the function has no array to take it from. Java builds it as
+// new PDRange(new COSArray(List.of(COSInteger.ZERO, COSInteger.ZERO))); it
+// takes no index, so whichever output or input was asked for, this is the one.
+// It was a NullPointerException on the first read of it before PDFBOX-5660.
+func zeroRange() *common.PDRange {
+	return common.NewPDRangeOf(cos.NewArrayOf([]cos.Base{cos.IntegerZero, cos.IntegerZero}))
 }
 
 // SetRangeValues sets the /Range array.
@@ -191,14 +225,23 @@ func (b *pdFunctionBase) SetRangeValues(rangeValues *cos.Array) {
 func (b *pdFunctionBase) NumberOfInputParameters() int {
 	if b.numberOfInputValues == -1 {
 		array := b.domainValues()
-		b.numberOfInputValues = array.Size() / 2
+		if array == nil {
+			b.numberOfInputValues = 0
+		} else {
+			b.numberOfInputValues = array.Size() / 2
+		}
 	}
 	return b.numberOfInputValues
 }
 
-// DomainForInput returns the domain of input n.
+// DomainForInput returns the domain of input n. It never returns nil: if there
+// is no /Domain, it is the range 0 to 0.
 func (b *pdFunctionBase) DomainForInput(n int) *common.PDRange {
-	return common.NewPDRangeOfIndex(b.domainValues(), n)
+	domainValues := b.domainValues()
+	if domainValues == nil {
+		return zeroRange()
+	}
+	return common.NewPDRangeOfIndex(domainValues, n)
 }
 
 // SetDomainValues sets the /Domain array.
@@ -226,6 +269,37 @@ func (b *pdFunctionBase) domainValues() *cos.Array {
 		b.domain = b.COSDictionary().GetCOSArray(cos.Domain)
 	}
 	return b.domain
+}
+
+// String is Java's toString, which PDFBOX-6280 rewrote to list the fields; it
+// was "FunctionType" and the type before, which needed the removed
+// getFunctionType.
+//
+// Java concatenates the PDStream with no toString of its own, so what it
+// prints is the class name and the identity hash code; the port prints the
+// class name and the address, which says the same, that it is one object.
+func (b *pdFunctionBase) String() string {
+	functionStream := "null"
+	if b.functionStream != nil {
+		functionStream = fmt.Sprintf("org.apache.pdfbox.pdmodel.common.PDStream@%p",
+			b.functionStream)
+	}
+	functionDictionary := "null"
+	if b.functionDictionary != nil {
+		functionDictionary = b.functionDictionary.String()
+	}
+	domain := "null"
+	if b.domain != nil {
+		domain = b.domain.String()
+	}
+	rangeArray := "null"
+	if b.rangeArray != nil {
+		rangeArray = b.rangeArray.String()
+	}
+	return fmt.Sprintf("PDFunction{functionStream=%s, functionDictionary=%s, domain=%s, "+
+		"range=%s, numberOfInputValues=%d, numberOfOutputValues=%d}",
+		functionStream, functionDictionary, domain, rangeArray,
+		b.numberOfInputValues, b.numberOfOutputValues)
 }
 
 // clipToRangeAll clips every output to its range.
@@ -274,20 +348,13 @@ var _ PDFunction = (*PDFunctionTypeIdentity)(nil)
 
 // NewPDFunctionTypeIdentity creates the identity function.
 func NewPDFunctionTypeIdentity(function cos.Base) *PDFunctionTypeIdentity {
-	// Java passes null to the super constructor, with a TODO saying that
-	// getCOSObject can then throw; the port keeps the null and returns nil
-	// from COSDictionary rather than reproducing a NullPointerException.
-	f := &PDFunctionTypeIdentity{pdFunctionBase: newPDFunctionBase(nil)}
+	// Java passes null to the super constructor whatever it is given, which
+	// leaves the function with neither a stream nor a dictionary: its
+	// COSDictionary, and everything that reads the /Domain through it, throws.
+	f := &PDFunctionTypeIdentity{
+		pdFunctionBase: newPDFunctionBase(nil, "PDFunctionTypeIdentity")}
 
 	return f
-}
-
-// FunctionType panics, where Java throws UnsupportedOperationException.
-//
-// Java's comment says it "shouldn't be called", and that this is a violation of
-// the interface segregation principle.
-func (f *PDFunctionTypeIdentity) FunctionType() int {
-	panic("PDFunctionTypeIdentity has no function type")
 }
 
 // Eval returns the input.
@@ -298,11 +365,11 @@ func (f *PDFunctionTypeIdentity) Eval(input []float32) ([]float32, error) {
 // rangeValues returns nil, which is Java's override.
 func (f *PDFunctionTypeIdentity) rangeValues() *cos.Array { return nil }
 
-// RangeForOutput returns a range over no array. Java's base method reads
+// RangeForOutput returns the range 0 to 0. Java's base method reads
 // getRangeValues, which this type answers with null; the port's base method would
 // read the identity function's dictionary, which it does not have.
 func (f *PDFunctionTypeIdentity) RangeForOutput(n int) *common.PDRange {
-	return common.NewPDRangeOfIndex(f.rangeValues(), n)
+	return zeroRange()
 }
 
 // NumberOfOutputParameters is 0, because rangeValues is null.

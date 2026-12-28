@@ -74,7 +74,7 @@ func NewExtractImages() *ExtractImages {
 func (e *ExtractImages) Name() string { return "export:images" }
 
 // Header is @Command(header = ...).
-func (e *ExtractImages) Header() string { return "Extracts the images from a PDF file." }
+func (e *ExtractImages) Header() string { return "Extracts the images from a PDF document" }
 
 // Flags declares the options.
 func (e *ExtractImages) Flags(set *flag.FlagSet) {

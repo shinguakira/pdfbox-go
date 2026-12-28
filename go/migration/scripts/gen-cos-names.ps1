@@ -60,7 +60,7 @@ $javaOverrides['FLATE_DECODE_ABBREVIATION'] = 'Fl'    # "Fl"
 $nameOverrides = [System.Collections.Hashtable]::new([System.StringComparer]::Ordinal)
 $nameOverrides['BEAD'] = @{
     PdfName = 'Bead'
-    Note    = 'JAVA-BUGS 35: Java writes "BEAD"; PDF 32000-1:2008 table 30 spells the thread bead type /Bead, and PDF names are case-sensitive.'
+    Note    = 'Java wrote "BEAD" until PDFBOX-6321; PDF 32000-1:2008 table 30 spells the thread bead type /Bead, and PDF names are case-sensitive.'
 }
 
 # Go identifiers that would collide with a type or value already declared in

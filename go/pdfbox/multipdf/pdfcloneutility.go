@@ -182,13 +182,28 @@ func (c *PDFCloneUtility) cloneCOSDictionary(dictionary *cos.Dictionary) (*cos.D
 // PDFMergerUtility, which are its callers, are in this package too and Go has
 // no such access level.
 func (c *PDFCloneUtility) CloneMerge(base, target cosObjectable) error {
+	return c.cloneMerge(base, target, map[mergedPair]bool{})
+}
+
+// mergedPair is Java's `Arrays.asList(sourceBase, targetBase)`, a source and a
+// target array or dictionary. Its elements are compared by identity, because
+// COSArray and COSDictionary do not override equals().
+type mergedPair struct {
+	source cos.Base
+	target cos.Base
+}
+
+// cloneMerge merges two objects, see CloneMerge. The parameter merged holds all
+// pairs of source and target arrays and dictionaries which were already merged,
+// each pair is merged only once. (PDFBOX-6391)
+func (c *PDFCloneUtility) cloneMerge(base, target cosObjectable, merged map[mergedPair]bool) error {
 	if base == nil || base == target {
 		return nil
 	}
-	return c.cloneMergeCOSBase(base.COSObject(), target.COSObject())
+	return c.cloneMergeCOSBase(base.COSObject(), target.COSObject(), merged)
 }
 
-func (c *PDFCloneUtility) cloneMergeCOSBase(source, target cos.Base) error {
+func (c *PDFCloneUtility) cloneMergeCOSBase(source, target cos.Base, merged map[mergedPair]bool) error {
 	sourceBase := source
 	if reference, ok := source.(*cos.Object); ok {
 		sourceBase = reference.Object()
@@ -198,6 +213,15 @@ func (c *PDFCloneUtility) cloneMergeCOSBase(source, target cos.Base) error {
 		targetBase = reference.Object()
 	}
 	sourceArray, sourceIsArray := sourceBase.(*cos.Array)
+	sourceDict, sourceIsDict := asDictionary(sourceBase)
+	if sourceIsArray || sourceIsDict {
+		pair := mergedPair{sourceBase, targetBase}
+		if merged[pair] {
+			// shared objects would be merged again and again, cycles endlessly
+			return nil
+		}
+		merged[pair] = true
+	}
 	targetArray, targetIsArray := targetBase.(*cos.Array)
 	if sourceIsArray && targetIsArray {
 		for i := 0; i < sourceArray.Size(); i++ {
@@ -209,13 +233,12 @@ func (c *PDFCloneUtility) cloneMergeCOSBase(source, target cos.Base) error {
 		}
 		return nil
 	}
-	sourceDict, sourceIsDict := asDictionary(sourceBase)
 	targetDict, targetIsDict := asDictionary(targetBase)
 	if sourceIsDict && targetIsDict {
 		for _, key := range sourceDict.KeySet() {
 			value := sourceDict.GetItem(key)
 			if item := targetDict.GetItem(key); item != nil {
-				if err := c.CloneMerge(value, item); err != nil {
+				if err := c.cloneMerge(value, item, merged); err != nil {
 					return err
 				}
 			} else {

@@ -99,6 +99,34 @@ func TestNameCompare(t *testing.T) {
 	}
 }
 
+// TestNameCompareIsSigned is compareTo on bytes that are 0x80 or more.
+//
+// Java's compareTo is Arrays.compare(byte[], byte[]), which compares the bytes
+// as signed values, so a byte of 0x80 or more sorts before every ASCII one, and
+// answers the difference of the first two bytes that differ, or of the lengths
+// where one name starts the other. The expected values were read out of
+// Java 11.
+func TestNameCompareIsSigned(t *testing.T) {
+	for _, c := range []struct {
+		left, right []byte
+		want        int
+	}{
+		{[]byte{0x80}, []byte{0x41}, -193},
+		{[]byte{0x41}, []byte{0x80}, 193},
+		{[]byte{0xFF}, []byte{0x01}, -2},
+		{[]byte{0x41, 0x80}, []byte{0x41, 0x7F}, -255},
+		{[]byte{0x41, 0x42}, []byte{0x41, 0x43}, -1},
+		{[]byte{1, 2}, []byte{1, 2, 3}, -1},
+		{[]byte{1, 2, 3, 4}, []byte{1}, 3},
+		{[]byte{}, []byte{}, 0},
+	} {
+		got := GetPDFNameBytes(c.left).Compare(GetPDFNameBytes(c.right))
+		if got != c.want {
+			t.Errorf("% x vs % x = %d, want %d", c.left, c.right, got, c.want)
+		}
+	}
+}
+
 func TestNameIsEmpty(t *testing.T) {
 	if !GetPDFName("").IsEmpty() {
 		t.Error("the empty name reports IsEmpty() = false")

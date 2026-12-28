@@ -14,17 +14,18 @@ import (
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel"
 )
 
-// PDFSplit is the `pdfsplit` command.
+// PDFSplit is the `split` command.
 type PDFSplit struct {
 	streams
 	mixinStandardHelpOptions
 
-	password     string
-	split        int
-	startPage    int
-	endPage      int
-	outputPrefix string
-	infile       string
+	password      string
+	ownerPassword optionalString
+	split         int
+	startPage     int
+	endPage       int
+	outputPrefix  string
+	infile        string
 }
 
 var _ Command = (*PDFSplit)(nil)
@@ -35,17 +36,19 @@ func NewPDFSplit() *PDFSplit {
 	return &PDFSplit{split: -1, startPage: -1, endPage: -1}
 }
 
-// Name is @Command(name = "pdfsplit").
-func (p *PDFSplit) Name() string { return "pdfsplit" }
+// Name is @Command(name = "split").
+func (p *PDFSplit) Name() string { return "split" }
 
 // Header is @Command(header = ...).
 func (p *PDFSplit) Header() string {
 	return "Splits a PDF document into number of new documents"
 }
 
-// Flags declares the six options.
+// Flags declares the seven options.
 func (p *PDFSplit) Flags(set *flag.FlagSet) {
 	set.StringVar(&p.password, "password", "", "the password to decrypt the document.")
+	set.Var(&p.ownerPassword, "ownerPassword",
+		"the owner password of the document, which the output keeps as owner password.")
 	set.IntVar(&p.split, "split", -1,
 		"split after this many pages (default 1, if startPage and endPage are unset).")
 	set.IntVar(&p.startPage, "startPage", -1, "start page.")
@@ -67,19 +70,21 @@ func (p *PDFSplit) Call() int {
 		p.outputPrefix = removeExtension(absolutePath(p.infile))
 	}
 
-	if err := p.split1(splitter); err != nil {
+	code, err := p.split1(splitter)
+	if err != nil {
 		p.printlnErr("Error splitting document: " + err.Error())
 		return 4
 	}
-	return ExitOK
+	return code
 }
 
-// split1 is the body of the try-with-resources. Java's finally closes every
-// document the splitter produced, whether or not saving them worked.
-func (p *PDFSplit) split1(splitter *multipdf.Splitter) error {
-	document, err := pdfbox.LoadPDFWithPassword(p.infile, p.password)
+// split1 is the body of the try-with-resources, and answers the exit code of
+// the two refusals that end it with 1. Java's finally closes every document the
+// splitter produced, whether or not saving them worked.
+func (p *PDFSplit) split1(splitter *multipdf.Splitter) (int, error) {
+	document, err := pdfbox.LoadPDFWithPassword(p.infile, p.ownerPassword.orElse(p.password))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer document.Close()
 
@@ -90,6 +95,25 @@ func (p *PDFSplit) split1(splitter *multipdf.Splitter) error {
 			doc.Close()
 		}
 	}()
+
+	if p.ownerPassword.given() {
+		owner, err := isOwner(document)
+		if err != nil {
+			return 0, err
+		}
+		if !owner {
+			p.printlnErr("Error: The owner password is not correct.")
+			return 1, nil
+		}
+	}
+	if !document.CurrentAccessPermission().CanAssembleDocument() {
+		p.printlnErr("You do not have permission to split the document")
+		return 1, nil
+	}
+	encryption := newOutputEncryption(p.password, &p.ownerPassword)
+	if err := encryption.addInput(document); err != nil {
+		return 0, err
+	}
 
 	startEndPageSet := false
 	if p.startPage != -1 {
@@ -114,18 +138,21 @@ func (p *PDFSplit) split1(splitter *multipdf.Splitter) error {
 
 	documents, err = splitter.Split(document)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	for i, doc := range documents {
 		// Java closes each one as it saves it, in a try-with-resources, and
 		// then closes them all again in the finally; closing twice is harmless
 		// on both sides.
+		if err := encryption.apply(doc, p.err()); err != nil {
+			return 0, err
+		}
 		if err := doc.SaveToFile(p.outputPrefix + "-" + strconv.Itoa(i+1) + ".pdf"); err != nil {
-			return err
+			return 0, err
 		}
 		if err := doc.Close(); err != nil {
-			return err
+			return 0, err
 		}
 	}
-	return nil
+	return ExitOK, nil
 }

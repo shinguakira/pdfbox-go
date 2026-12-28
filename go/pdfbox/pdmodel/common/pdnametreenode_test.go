@@ -134,3 +134,106 @@ func assertLimit(t *testing.T, want, got, which string) {
 		t.Errorf("%s limit = %q, want %q", which, got, want)
 	}
 }
+
+// TestNameTreeCycle is TestPDNameTreeNode.testCycle: "Test that kid cycles
+// don't bring a stack overflow." A node that is its own kid is the shortest
+// cycle there is.
+func TestNameTreeCycle(t *testing.T) {
+	treeNode := newPDIntegerNameTreeNode()
+	list := []NameTreeNode[*cos.Integer]{treeNode} // 😮
+	treeNode.SetKids(list)
+	// assertDoesNotThrow
+	if _, err := treeNode.TreeAsMap(); err != nil {
+		t.Fatalf("getTreeAsMap: %v", err)
+	}
+}
+
+// TestNameTreeTreeAsMapSkipsACycleAndKeepsTheNames is not in the Java test
+// class. getTreeAsMap's javadoc promises "a flattened recursive map of names on
+// ALL levels", and a cycle only has to be cut, not to take the node's own names
+// with it: the node below holds one name and is its own kid, so the map holds
+// that name once.
+func TestNameTreeTreeAsMapSkipsACycleAndKeepsTheNames(t *testing.T) {
+	treeNode := newPDIntegerNameTreeNode()
+	treeNode.SetNames(map[string]*cos.Integer{"Neon": cos.GetInteger(10)})
+	treeNode.SetKids([]NameTreeNode[*cos.Integer]{treeNode})
+
+	got, err := treeNode.TreeAsMap()
+	if err != nil {
+		t.Fatalf("getTreeAsMap: %v", err)
+	}
+	if len(got) != 1 || got["Neon"] == nil || got["Neon"].IntValue() != 10 {
+		t.Errorf("getTreeAsMap = %v, want only Neon = 10", got)
+	}
+}
+
+// TestNameTreeTreeAsMap is not in the Java test class either: PDFMergerUtilityTest
+// and SplitterTest exercise getTreeAsMap on documents. Here it runs on the
+// fixture of TestPDNameTreeNode, whose root holds no names itself, so every
+// entry in the answer came from a level below. The expected values are the ones
+// setUp puts into node5 and node24.
+func TestNameTreeTreeAsMap(t *testing.T) {
+	f := setUpNameTree(t)
+
+	got, err := f.node1.TreeAsMap()
+	if err != nil {
+		t.Fatalf("getTreeAsMap: %v", err)
+	}
+	want := map[string]int{
+		"Actinium": 89, "Aluminum": 13, "Americium": 95, "Antimony": 51,
+		"Argon": 18, "Arsenic": 33, "Astatine": 85,
+		"Xenon": 54, "Ytterbium": 70, "Yttrium": 39, "Zinc": 30, "Zirconium": 40,
+	}
+	if len(got) != len(want) {
+		t.Errorf("getTreeAsMap holds %d names, want %d", len(got), len(want))
+	}
+	for name, value := range want {
+		if got[name] == nil || got[name].IntValue() != value {
+			t.Errorf("getTreeAsMap[%q] = %v, want %d", name, got[name], value)
+		}
+	}
+
+	// getNames answers THIS level only
+	own, err := f.node1.Names()
+	if err != nil {
+		t.Fatalf("getNames: %v", err)
+	}
+	if len(own) != 0 {
+		t.Errorf("the root's own names = %v, want none", own)
+	}
+}
+
+// TestNameTreeTreeAsMapSkipsACycleAcrossLevels is the walk that the Splitter's
+// own flattening of the destination name tree had a test for before
+// PDNameTreeNode got getTreeAsMap: every name of every node below the root,
+// and an end to the walk where a /Kids array is reached a second time. Here
+// the second kid has the root among its own kids.
+func TestNameTreeTreeAsMapSkipsACycleAcrossLevels(t *testing.T) {
+	first := newPDIntegerNameTreeNode()
+	first.SetNames(map[string]*cos.Integer{"a": cos.GetInteger(1), "b": cos.GetInteger(2)})
+	second := newPDIntegerNameTreeNode()
+	second.SetNames(map[string]*cos.Integer{"c": cos.GetInteger(3)})
+	root := newPDIntegerNameTreeNode()
+	root.SetKids([]NameTreeNode[*cos.Integer]{first, second})
+
+	check := func(when string) {
+		t.Helper()
+		names, err := root.TreeAsMap()
+		if err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		if len(names) != 3 {
+			t.Errorf("%s: the map holds %d names, want 3", when, len(names))
+		}
+		for name, want := range map[string]int{"a": 1, "b": 2, "c": 3} {
+			if names[name] == nil || names[name].IntValue() != want {
+				t.Errorf("%s: the map has %v for %q, want %d", when, names[name], name, want)
+			}
+		}
+	}
+	check("a tree")
+
+	// the second kid now has the root among its own kids
+	second.Dictionary().SetItem(cos.Kids, cos.NewArrayOf([]cos.Base{root.Dictionary()}))
+	check("a tree with a cycle")
+}

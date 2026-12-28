@@ -18,6 +18,9 @@ type PDMarkedContent struct {
 	hasTag     bool
 	properties *cos.Dictionary
 	contents   []any
+
+	// structParent is the /StructParents key the content was found under, or -1.
+	structParent int
 }
 
 // Create returns the marked content the given tag and properties describe.
@@ -30,7 +33,7 @@ func Create(tag *cos.Name, properties *cos.Dictionary) *PDMarkedContent {
 
 // NewPDMarkedContent returns a marked content sequence.
 func NewPDMarkedContent(tag *cos.Name, properties *cos.Dictionary) *PDMarkedContent {
-	m := &PDMarkedContent{properties: properties, contents: []any{}}
+	m := &PDMarkedContent{properties: properties, contents: []any{}, structParent: -1}
 	if tag != nil {
 		m.tag = tag.Name()
 		m.hasTag = true
@@ -122,7 +125,21 @@ func (m *PDMarkedContent) AddXObject(xobject any) {
 	m.contents = append(m.contents, xobject)
 }
 
+// StructParent returns the /StructParents key to which this content was
+// associated (a page or form XObject), or -1 if none. Type 3 glyph streams
+// report -1; tiling patterns report the enclosing container value.
+//
+// Port of getStructParent, added by PDFBOX-6303.
+func (m *PDMarkedContent) StructParent() int { return m.structParent }
+
+// SetStructParent sets the /StructParents key to which this content was
+// associated, or -1 if none.
+//
+// Port of setStructParent, added by PDFBOX-6303.
+func (m *PDMarkedContent) SetStructParent(structParent int) { m.structParent = structParent }
+
 // String returns the sequence written out.
 func (m *PDMarkedContent) String() string {
-	return fmt.Sprintf("tag=%s, properties=%v, contents=%v", m.tag, m.properties, m.contents)
+	return fmt.Sprintf("tag=%s, properties=%v, contents=%v, structParent=%d",
+		m.tag, m.properties, m.contents, m.structParent)
 }

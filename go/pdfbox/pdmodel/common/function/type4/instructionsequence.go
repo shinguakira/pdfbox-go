@@ -5,6 +5,7 @@ import (
 	"math"
 	"regexp"
 	"strconv"
+	"sync/atomic"
 )
 
 // InstructionSequence is a parsed calculator program, or one procedure of one.
@@ -16,6 +17,12 @@ import (
 // string could not be confused with one that names an operator.
 type InstructionSequence struct {
 	instructions []any
+
+	// The number of instructions including those of nested procedures, plus
+	// one, where 0 stands for Java's -1, not yet counted. It is atomic because
+	// Java's plain int is written by whichever thread executes the function
+	// first, and one function may be evaluated from several goroutines.
+	instructionCount atomic.Int32
 }
 
 // operatorName is an instruction that names an operator, which Java holds as a
@@ -28,30 +35,40 @@ func NewInstructionSequence() *InstructionSequence { return &InstructionSequence
 // AddName adds an operator name.
 func (s *InstructionSequence) AddName(name string) {
 	s.instructions = append(s.instructions, operatorName(name))
+	s.instructionCount.Store(0)
 }
 
 // AddInteger adds an integer literal.
 func (s *InstructionSequence) AddInteger(value int32) {
 	s.instructions = append(s.instructions, value)
+	s.instructionCount.Store(0)
 }
 
 // AddReal adds a real literal.
 func (s *InstructionSequence) AddReal(value float32) {
 	s.instructions = append(s.instructions, value)
+	s.instructionCount.Store(0)
 }
 
 // AddBoolean adds a boolean literal.
 func (s *InstructionSequence) AddBoolean(value bool) {
 	s.instructions = append(s.instructions, value)
+	s.instructionCount.Store(0)
 }
 
 // AddProc adds a nested procedure.
 func (s *InstructionSequence) AddProc(child *InstructionSequence) {
 	s.instructions = append(s.instructions, child)
+	s.instructionCount.Store(0)
 }
 
 // Execute runs the sequence against the given context.
 func (s *InstructionSequence) Execute(context *ExecutionContext) {
+	// Java enters the sequence inside the try whose finally leaves it, so a
+	// sequence that is nested too deep is left again; the deferred call is made
+	// first for the same reason.
+	defer context.leaveSequence()
+	context.enterSequence(s)
 	for _, o := range s.instructions {
 		if name, ok := o.(operatorName); ok {
 			cmd := context.Operators().GetOperator(string(name))
@@ -64,6 +81,7 @@ func (s *InstructionSequence) Execute(context *ExecutionContext) {
 		} else {
 			context.Push(o)
 		}
+		context.instructionExecuted()
 	}
 
 	// Handles top-level procs that simply need to be executed
@@ -75,6 +93,31 @@ func (s *InstructionSequence) Execute(context *ExecutionContext) {
 		context.Pop()
 		nested.Execute(context)
 	}
+}
+
+// getInstructionCount returns the number of instructions of this sequence,
+// including those of nested procedures.
+func (s *InstructionSequence) getInstructionCount() int {
+	if counted := s.instructionCount.Load(); counted > 0 {
+		return int(counted - 1)
+	}
+	// without recursion, as the nesting depth of the procedures isn't limited
+	// when parsing
+	count := 0
+	sequences := []*InstructionSequence{s}
+	for len(sequences) > 0 {
+		last := len(sequences) - 1
+		sequenceInstructions := sequences[last].instructions
+		sequences = sequences[:last]
+		count += len(sequenceInstructions)
+		for _, o := range sequenceInstructions {
+			if nested, ok := o.(*InstructionSequence); ok {
+				sequences = append(sequences, nested)
+			}
+		}
+	}
+	s.instructionCount.Store(int32(count) + 1)
+	return count
 }
 
 // The patterns InstructionSequenceBuilder tells a number from a name with.
@@ -184,7 +227,8 @@ func ParseReal(token string) float32 {
 // javaDoubleCompare is java.lang.Double.compare, which the eq operator uses
 // since PDFBOX-6331 -- Float.compare before it: it orders NaN above every
 // number and -0.0 below 0.0, where == says NaN equals nothing and the two
-// zeroes are equal.
+// zeroes are equal. Every NaN is the same NaN to it, whatever its sign or
+// payload, because it reads the bits through doubleToLongBits.
 func javaDoubleCompare(a, b float64) int {
 	if a < b {
 		return -1
@@ -192,8 +236,8 @@ func javaDoubleCompare(a, b float64) int {
 	if a > b {
 		return 1
 	}
-	aBits := int64(math.Float64bits(a))
-	bBits := int64(math.Float64bits(b))
+	aBits := doubleToLongBits(a)
+	bBits := doubleToLongBits(b)
 	switch {
 	case aBits == bBits:
 		return 0
@@ -202,4 +246,14 @@ func javaDoubleCompare(a, b float64) int {
 	default:
 		return 1
 	}
+}
+
+// doubleToLongBits is java.lang.Double.doubleToLongBits: the bits of the value,
+// with every NaN collapsed to the one canonical pattern 0x7ff8000000000000,
+// where doubleToRawLongBits would keep the sign and the payload.
+func doubleToLongBits(value float64) int64 {
+	if value != value {
+		return 0x7ff8000000000000
+	}
+	return int64(math.Float64bits(value))
 }

@@ -38,32 +38,45 @@ var ErrScratchFileClosed = errors.New("pdfio: scratch file already closed")
 //
 // Port of ScratchFile, which implements RandomAccessStreamCache.
 //
-// Safe for concurrent use. Java takes its two locks in both orders --
-// getNewPage holds the page lock and reaches ioLock through enlarge, while
-// close holds ioLock and reaches the page lock through a buffer's
-// markPagesAsFree -- so a thread writing while another closes can deadlock;
-// Close here releases ioLock before it closes the buffers. See
-// migration/JAVA-BUGS.md 66. The buffer list is the second hazard, entry 72:
-// Close reads it under ioLock while CreateBuffer holds buffersLock.
+// Safe for concurrent use. Java's close takes no ioLock while it closes the
+// buffers since PDFBOX-6372: closing a buffer takes the page lock, which
+// getNewPage holds when it reaches ioLock through enlarge, so the two orders
+// deadlocked. The buffer list is read and cleared under the lock it has, and
+// closeLock serializes Close.
+//
+// readPage and writePage read the page count and the table of in-memory pages
+// without a lock, which Java can do because both fields are volatile. They are
+// atomic here, so a reader sees a value from before or after a write and the
+// race detector has nothing to name.
 type ScratchFile struct {
-	// ioLock guards the temporary file and the in-memory page array, which is
-	// Java's ioLock.
+	// closeLock serializes Close; never acquired while holding another lock.
+	closeLock sync.Mutex
+
+	// ioLock guards the temporary file, and keeps the table of in-memory pages
+	// from being replaced while writePage stores a page in it, which is Java's
+	// ioLock.
 	ioLock sync.Mutex
 
 	scratchFileDirectory string
 	file                 *os.File
 	fileName             string
 
-	// pagesLock guards pageCount, freePages and the page array's contents,
-	// which is Java's synchronization on freePages.
+	// pagesLock guards freePages and every store of pageCount and of a whole
+	// table of in-memory pages, which is Java's synchronization on freePages.
 	pagesLock sync.Mutex
-	pageCount int
+
+	// pageCount is Java's `volatile int pageCount`, which readPage and
+	// writePage read without a lock.
+	pageCount atomic.Int32
 	freePages []bool
 
-	// inMemoryPages holds a page each, or nil for one not written yet. It is
-	// sized to inMemoryMaxPageCount where main memory is restricted, and grows
-	// from initUnrestrictedMainMemPageCount where it is not.
-	inMemoryPages [][]byte
+	// inMemoryPages is Java's `volatile byte[][] inMemoryPages`: a table with a
+	// slot for each page, which is empty for a page not written yet. There is no
+	// table until initPages makes one. It is sized to inMemoryMaxPageCount where
+	// main memory is restricted, and grows from
+	// initUnrestrictedMainMemPageCount where it is not, by being replaced with a
+	// larger one.
+	inMemoryPages atomic.Pointer[inMemoryPageTable]
 
 	inMemoryMaxPageCount      int
 	maxPageCount              int
@@ -136,18 +149,60 @@ func clampToInt32(value int64) int {
 	return int(value)
 }
 
-// initPages makes the in-memory page array on first use, and marks every slot
-// of it free.
+// inMemoryPageTable holds the in-memory pages, a slot for each page index. A
+// slot holds the page, or nil where it has not been written yet or was released.
+//
+// Java's is a `byte[][]`, and the JVM loads and stores one of its references as
+// a unit, which is what readPage relies on when it reads a slot while
+// markPagesAsFree or writePage stores to it. A Go slice is three words and
+// would tear, so a slot points at the array of the page, which is always
+// scratchFilePageSize long.
+type inMemoryPageTable []atomic.Pointer[[scratchFilePageSize]byte]
+
+// initPages makes the table of in-memory pages on first use, and marks every
+// slot of it free.
+//
+// Only to be called under pagesLock.
 func (s *ScratchFile) initPages() {
-	if s.inMemoryPages != nil {
+	if s.inMemoryPages.Load() != nil {
 		return
 	}
 	size := initUnrestrictedMainMemPageCount
 	if s.maxMainMemoryIsRestricted {
 		size = s.inMemoryMaxPageCount
 	}
-	s.inMemoryPages = make([][]byte, size)
+	table := make(inMemoryPageTable, size)
+	s.inMemoryPages.Store(&table)
 	s.setFreePages(0, size)
+}
+
+// inMemoryPage returns the page in the given slot of the table, or nil where
+// the slot is empty. The page is the one writePage stored, not a copy.
+//
+// The slot must be in the table, which it is for a page index below the page
+// count and below inMemoryMaxPageCount: getNewPage makes the table before it
+// raises the count, and the table only ever grows.
+func (s *ScratchFile) inMemoryPage(pageIdx int) []byte {
+	page := (*s.inMemoryPages.Load())[pageIdx].Load()
+	if page == nil {
+		return nil
+	}
+	return page[:]
+}
+
+// setInMemoryPage stores the page in the given slot of the table, or empties
+// the slot where the page is nil. The page, which must be scratchFilePageSize
+// long, is stored as it is, not copied.
+//
+// The table is loaded here, so a caller that must not store into one that
+// enlarge is replacing calls this under ioLock.
+func (s *ScratchFile) setInMemoryPage(pageIdx int, page []byte) {
+	slot := &(*s.inMemoryPages.Load())[pageIdx]
+	if page == nil {
+		slot.Store(nil)
+		return
+	}
+	slot.Store((*[scratchFilePageSize]byte)(page))
 }
 
 // setFreePages marks the pages in [from, to) free, growing the record as
@@ -214,19 +269,18 @@ func (s *ScratchFile) getNewPage() (int, error) {
 
 	s.freePages[idx] = false
 
-	if idx >= s.pageCount {
-		s.pageCount = idx + 1
+	if idx >= int(s.pageCount.Load()) {
+		s.pageCount.Store(int32(idx + 1))
 	}
 	return idx, nil
 }
 
 // enlarge provides new free pages, by growing the scratch file where one is
-// allowed or the in-memory array where main memory is not restricted. Where
-// neither holds the free page count is unchanged.
+// allowed or the table of in-memory pages where main memory is not restricted.
+// Where neither holds the free page count is unchanged.
 //
 // Only to be called under pagesLock. Taking ioLock while pagesLock is held is
-// the second half of the lock-order inversion of JAVA-BUGS entry 66: Close
-// takes them the other way round.
+// why Close closes the buffers without ioLock: closing a buffer takes pagesLock.
 func (s *ScratchFile) enlarge() error {
 	s.ioLock.Lock()
 	defer s.ioLock.Unlock()
@@ -234,7 +288,10 @@ func (s *ScratchFile) enlarge() error {
 	if err := s.checkClosed(); err != nil {
 		return err
 	}
-	if s.pageCount >= s.maxPageCount {
+	// Only getNewPage and Close store the count, and both hold pagesLock, which
+	// the caller of enlarge holds, so one read stands for each of Java's.
+	pageCount := s.pageCount.Load()
+	if int(pageCount) >= s.maxPageCount {
 		return nil
 	}
 
@@ -260,7 +317,7 @@ func (s *ScratchFile) enlarge() error {
 			return err
 		}
 		fileLen := info.Size()
-		expectedFileLen := (int64(s.pageCount) - int64(s.inMemoryMaxPageCount)) *
+		expectedFileLen := (int64(pageCount) - int64(s.inMemoryMaxPageCount)) *
 			scratchFilePageSize
 
 		if expectedFileLen != fileLen {
@@ -268,29 +325,30 @@ func (s *ScratchFile) enlarge() error {
 				expectedFileLen, fileLen)
 		}
 
-		// enlarge if we do not overflow. Java's pageCount is an int, so the
-		// sum can wrap; Go's int is 64 bits on every platform the port
-		// builds for that has more than 2^31 pages of address space, so the
-		// test is here for the shape rather than the arithmetic.
-		if s.pageCount+enlargePageCount > s.pageCount {
+		// enlarge if we do not overflow. pageCount is an int32 as Java's is an
+		// int, so the sum wraps where Java's does.
+		if pageCount+enlargePageCount > pageCount {
 			fileLen += enlargePageCount * scratchFilePageSize
 			if err := s.file.Truncate(fileLen); err != nil {
 				return err
 			}
-			s.setFreePages(s.pageCount, s.pageCount+enlargePageCount)
+			s.setFreePages(int(pageCount), int(pageCount)+enlargePageCount)
 		}
 		return nil
 	}
 
 	if !s.maxMainMemoryIsRestricted {
 		// increase number of in-memory pages
-		oldSize := len(s.inMemoryPages)
+		table := s.inMemoryPages.Load()
+		oldSize := len(*table)
 		// this handles integer overflow
 		newSize := clampToInt32(int64(oldSize) * 2)
 		if newSize > oldSize {
-			grown := make([][]byte, newSize)
-			copy(grown, s.inMemoryPages)
-			s.inMemoryPages = grown
+			grown := make(inMemoryPageTable, newSize)
+			for i := range *table {
+				grown[i].Store((*table)[i].Load())
+			}
+			s.inMemoryPages.Store(&grown)
 			s.setFreePages(oldSize, newSize)
 		}
 	}
@@ -302,17 +360,17 @@ func (s *ScratchFile) getPageSize() int { return scratchFilePageSize }
 
 // readPage returns the page of the given index, which is a page-sized slice.
 func (s *ScratchFile) readPage(pageIdx int) ([]byte, error) {
-	if pageIdx < 0 || pageIdx >= s.pageCount {
+	if pageIdx < 0 || pageIdx >= int(s.pageCount.Load()) {
 		if err := s.checkClosed(); err != nil {
 			return nil, err
 		}
 		return nil, fmt.Errorf("Page index out of range: %d. Max value: %d",
-			pageIdx, s.pageCount-1)
+			pageIdx, int(s.pageCount.Load())-1)
 	}
 
 	// check if we have the page in memory
 	if pageIdx < s.inMemoryMaxPageCount {
-		page := s.inMemoryPages[pageIdx]
+		page := s.inMemoryPage(pageIdx)
 
 		// handle case that we are closed
 		if page == nil {
@@ -350,12 +408,12 @@ func (s *ScratchFile) readPage(pageIdx int) ([]byte, error) {
 // The page must not be re-used for another page: an in-memory one is stored as
 // it is.
 func (s *ScratchFile) writePage(pageIdx int, page []byte) error {
-	if pageIdx < 0 || pageIdx >= s.pageCount {
+	if pageIdx < 0 || pageIdx >= int(s.pageCount.Load()) {
 		if err := s.checkClosed(); err != nil {
 			return err
 		}
 		return fmt.Errorf("Page index out of range: %d. Max value: %d",
-			pageIdx, s.pageCount-1)
+			pageIdx, int(s.pageCount.Load())-1)
 	}
 
 	if len(page) != scratchFilePageSize {
@@ -365,11 +423,11 @@ func (s *ScratchFile) writePage(pageIdx int, page []byte) error {
 
 	if pageIdx < s.inMemoryMaxPageCount {
 		if s.maxMainMemoryIsRestricted {
-			s.inMemoryPages[pageIdx] = page
+			s.setInMemoryPage(pageIdx, page)
 		} else {
 			// need synchronization since inMemoryPages may change
 			s.ioLock.Lock()
-			s.inMemoryPages[pageIdx] = page
+			s.setInMemoryPage(pageIdx, page)
 			s.ioLock.Unlock()
 		}
 		// in case we were closed in between report it
@@ -403,8 +461,12 @@ func (s *ScratchFile) CreateBuffer() (RandomAccess, error) {
 		return nil, err
 	}
 	s.buffersLock.Lock()
+	defer s.buffersLock.Unlock()
+	// Close sets the flag before it takes its snapshot of the buffers
+	if err := s.checkClosed(); err != nil {
+		return nil, err
+	}
 	s.buffers = append(s.buffers, newBuffer)
-	s.buffersLock.Unlock()
 	return newBuffer, nil
 }
 
@@ -426,18 +488,18 @@ func (s *ScratchFile) markPagesAsFree(pageIndexes []int, off, count int) {
 	s.pagesLock.Lock()
 	defer s.pagesLock.Unlock()
 
-	// Java walks from off to count rather than to off+count, so a release that
-	// starts past the first index frees fewer pages than it was given -- and
-	// Clear passes an offset of 1, so every clear leaked the buffer's last
-	// page. See migration/JAVA-BUGS.md 62.
+	// Java walks from off to off+count since PDFBOX-6371. It walked to count, so a
+	// release that started past the first index freed fewer pages than it was
+	// given -- and Clear passes an offset of 1, so every clear leaked the
+	// buffer's last page.
 	for aIdx := off; aIdx < off+count; aIdx++ {
 		pageIdx := pageIndexes[aIdx]
-		if pageIdx >= 0 && pageIdx < s.pageCount && !s.freePages[pageIdx] {
+		if pageIdx >= 0 && pageIdx < int(s.pageCount.Load()) && !s.freePages[pageIdx] {
 			s.freePages[pageIdx] = true
 			if pageIdx < s.inMemoryMaxPageCount {
 				// remark: not under ioLock since behavior won't change even in
 				// case of a parallel call to enlarge
-				s.inMemoryPages[pageIdx] = nil
+				s.setInMemoryPage(pageIdx, nil)
 			}
 		}
 	}
@@ -448,11 +510,9 @@ func (s *ScratchFile) markPagesAsFree(pageIndexes []int, off, count int) {
 //
 // No further interaction with the scratch file or its buffers can happen after
 // this.
-//
-// The buffers are closed under ioLock, and closing one takes pagesLock through
-// markPagesAsFree -- the opposite order to getNewPage. See JAVA-BUGS entry 66.
 func (s *ScratchFile) Close() error {
-	var ioexc error
+	s.closeLock.Lock()
+	defer s.closeLock.Unlock()
 
 	s.ioLock.Lock()
 	if s.isClosed.Load() {
@@ -460,32 +520,32 @@ func (s *ScratchFile) Close() error {
 		return nil
 	}
 	s.isClosed.Store(true)
-	// Java reads and clears the buffer list here under ioLock, where
-	// CreateBuffer and removeBuffer take the lock the list has -- an ArrayList
-	// appended to while it is iterated, and here a data race on the slice. The
-	// list is taken under its own lock, and walked outside it, which is the
-	// entry's second answer and the only one compatible with entry 66: closing
-	// a buffer reaches removeBuffer, which takes that same lock. See
-	// migration/JAVA-BUGS.md 72.
 	s.ioLock.Unlock()
 
 	s.buffersLock.Lock()
-	buffers := s.buffers
+	openBuffers := s.buffers
 	s.buffers = nil
 	s.buffersLock.Unlock()
-	// Java closes the buffers here, still holding ioLock, and each one reaches
-	// markPagesAsFree, which takes the page lock -- while getNewPage holds the
-	// page lock and reaches ioLock through enlarge. The two orders deadlock. A
-	// close does not need ioLock to close the buffers: isClosed is already set,
-	// so enlarge refuses, and the list has already been taken. See
-	// migration/JAVA-BUGS.md 66.
-	for _, buffer := range buffers {
-		if buffer != nil && !buffer.IsClosed() {
-			buffer.closeBuffer(false)
-		}
-	}
 
+	// no ioLock here: closing a buffer takes pagesLock, which comes before ioLock
+	for _, buffer := range openBuffers {
+		buffer.closeBuffer(false)
+	}
+	ioexc := s.closeScratchFile()
+	s.pagesLock.Lock()
+	s.freePages = nil
+	s.pageCount.Store(0)
+	s.pagesLock.Unlock()
+
+	return ioexc
+}
+
+// closeScratchFile closes and deletes the temporary file, and answers what went
+// wrong, or nil.
+func (s *ScratchFile) closeScratchFile() error {
+	var ioexc error
 	s.ioLock.Lock()
+	defer s.ioLock.Unlock()
 	if s.file != nil {
 		if err := s.file.Close(); err != nil {
 			ioexc = err
@@ -498,12 +558,5 @@ func (s *ScratchFile) Close() error {
 				s.fileName, err)
 		}
 	}
-	s.ioLock.Unlock()
-
-	s.pagesLock.Lock()
-	s.freePages = nil
-	s.pageCount = 0
-	s.pagesLock.Unlock()
-
 	return ioexc
 }

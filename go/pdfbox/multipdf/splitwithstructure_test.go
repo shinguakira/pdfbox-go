@@ -154,9 +154,13 @@ func TestSinglePageSplit(t *testing.T) {
 		}
 	}
 
-	// The parent tree and role map of each of the six, in order.
+	// The parent tree and role map of each of the six, in order. PDFBOX-6283
+	// (ca97ee3de) clears the role set before each destination document, so a role
+	// map holds only the roles of its own document; SplitterTest expects 3, 3, 4,
+	// 3, 5 and 6, where this test had 3, 3, 4, 4, 6 and 7, which counted the roles
+	// of every document up to that one.
 	for i, want := range []struct{ parentTree, roleMap int }{
-		{6, 3}, {6, 3}, {6, 4}, {5, 4}, {1, 6}, {1, 7},
+		{6, 3}, {6, 3}, {6, 4}, {5, 3}, {1, 5}, {1, 6},
 	} {
 		structureTreeRoot := structureTreeRootOf(t, splitResult[i])
 		if got := len(numberTreeAsMap(t, structureTreeRoot)); got != want.parentTree {
@@ -395,14 +399,14 @@ func closeAll(documents []*pdmodel.PDDocument) {
 	}
 }
 
-// numberTreeAsMap is PDFMergerUtility.getNumberTreeAsMap over a structure
-// tree's /ParentTree, which the Java test calls directly.
+// numberTreeAsMap is PDNumberTreeNode.getTreeAsMap over a structure tree's
+// /ParentTree, which the Java test calls directly.
 func numberTreeAsMap(t *testing.T,
 	root *logicalstructure.PDStructureTreeRoot) map[int]common.COSObjectable {
 	t.Helper()
-	numbers, err := multipdf.GetNumberTreeAsMap(root.ParentTree())
+	numbers, err := root.ParentTree().TreeAsMap()
 	if err != nil {
-		t.Fatalf("getNumberTreeAsMap: %v", err)
+		t.Fatalf("getTreeAsMap: %v", err)
 	}
 	return numbers
 }

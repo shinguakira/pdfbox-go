@@ -263,21 +263,19 @@ func (p *PDPage) ContentsForRandomAccess() (pdfio.RandomAccessRead, error) {
 // ContentsForStreamParsing returns the content of this page for a parser that
 // only reads forwards.
 //
-// Where the page has a single content stream and its only filter is
-// FlateDecode, the content is decoded as it is read rather than into a buffer.
-// Any other shape takes the general path.
+// Where the page has a single content stream, its only filter is FlateDecode
+// and it declares no predictor, the content is decoded as it is read rather
+// than into a buffer. Any other shape takes the general path.
 //
-// Java tests the filter and nothing else, and this path applies no predictor,
-// so a stream that declares one was decoded wrongly here and correctly by the
-// general path -- the same page parsing differently depending on which
-// accessor the caller reached for. A declared predictor takes the general
-// path. See migration/JAVA-BUGS.md 63.
+// Java tests for a predictor since PDFBOX-6321. It tested the filter and nothing
+// else before, and this path applies no predictor, so a stream that declared one
+// was decoded wrongly here and correctly by the general path.
 func (p *PDPage) ContentsForStreamParsing() (pdfio.RandomAccessRead, error) {
 	// return a stream based reader if there is just one stream
 	contentStream := p.getCOSStream(cos.Contents)
 	if contentStream != nil && isFlateDecode(contentStream.Filters()) &&
 		!declaresPredictor(contentStream) {
-		// for now only streams using a flate filter are supported
+		// for now only streams using a flate filter without predictor are supported
 		source, err := p.streamParsingReader(contentStream)
 		if err != nil {
 			slog.Warn("skipped malformed content stream", "err", err)
@@ -291,19 +289,21 @@ func (p *PDPage) ContentsForStreamParsing() (pdfio.RandomAccessRead, error) {
 // declaresPredictor reports whether a stream's /DecodeParms ask for a
 // predictor, which the stream parsing reader cannot apply.
 //
-// Anything but a dictionary counts as declaring one: an array of parameters
-// belongs to a chain of filters, which is not the shape the fast path reads
-// anyway, and a reader that cannot tell must take the general path.
+// Port of PDPage.hasPredictor, with one difference. Java reads the entry with
+// getCOSDictionary, which is null for anything but a dictionary, so it answers
+// false for those and the fast path is taken. Here anything but a dictionary
+// counts as declaring one and the general path is taken: a reader that cannot
+// tell must not take the fast path.
 func declaresPredictor(stream *cos.Stream) bool {
 	parms := stream.GetDictionaryObject(cos.DecodeParms)
 	if parms == nil {
 		return false
 	}
-	dictionary, isDictionary := parms.(*cos.Dictionary)
+	decodeParams, isDictionary := parms.(*cos.Dictionary)
 	if !isDictionary {
 		return true
 	}
-	return dictionary.GetIntDefault(cos.Predictor, 1) > 1
+	return decodeParams.GetInt(cos.Predictor) > 1
 }
 
 // isFlateDecode reports whether the filters of a stream are exactly the name

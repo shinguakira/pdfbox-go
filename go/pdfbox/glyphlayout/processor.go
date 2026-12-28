@@ -416,15 +416,15 @@ func (p *Processor) scriptTagsFor(program *ttf.TrueTypeFont, bidiLevel int) []st
 // stream is the full font name in its name table -- "Lohit Bengali", not the
 // PostScript name "Lohit-Bengali" that fontbox answers.
 //
-// One is not. Java feeds `'%c'` a `char`, which is one UTF-16 code unit, while
-// the code point beside it is the whole character, so for anything outside the
-// basic plane the message carries half a surrogate pair -- ill-formed, and
-// printed as a replacement character or as nothing. The character named is the
-// whole one. See migration/JAVA-BUGS.md 77.
+// Java feeds `'%s'` the whole character since PDFBOX-4951. It fed `'%c'` a
+// `char` before, which is one UTF-16 code unit, while the code point beside it
+// is the whole character, so for anything outside the basic plane the message
+// carried half a surrogate pair -- ill-formed, and printed as a replacement
+// character or as nothing.
 func missingGlyph(program *ttf.TrueTypeFont, r rune) error {
 	return fmt.Errorf(
-		"Missing glyph in font '%s' for the character '%c', codePoint: %d (U+%04x).",
-		fontName(program), r, r, r)
+		"Missing glyph in font '%s' for the character '%s', codePoint: %d (U+%04x).",
+		fontName(program), string(r), r, r)
 }
 
 // fontName answers the font's name for a message, or a placeholder.

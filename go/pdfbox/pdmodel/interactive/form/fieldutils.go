@@ -100,23 +100,6 @@ func getPairableItems(items cos.Base, pairIdx int) []string {
 	return []string{}
 }
 
-// stringList flattens what COSArray.toCOSStringStringList answers.
-//
-// Java leaves a null in place of an entry that is not a string, and the fields
-// carry those nulls into their value lists; the port leaves the empty string
-// there instead, since a Go string cannot be null. Only a malformed file has
-// such an entry.
-func stringList(a *cos.Array) []string {
-	entries := a.ToStringStringList()
-	out := make([]string, len(entries))
-	for i, entry := range entries {
-		if entry != nil {
-			out[i] = *entry
-		}
-	}
-	return out
-}
-
 // intList flattens what COSArray.toCOSNumberIntegerList answers, leaving zero
 // where Java leaves null.
 func intList(a *cos.Array) []int {

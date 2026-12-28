@@ -279,23 +279,55 @@ func decodeString(data []byte, charset int) string {
 	}
 }
 
-// decodeUTF16 decodes UTF-16 in the given byte order.
+// decodeUTF16 decodes UTF-16 in the given byte order, with U+FFFD where the
+// input is malformed, as Java's UTF_16 and UTF_16BE decoders do:
+//
+//   - a low surrogate that no high surrogate precedes is one U+FFFD;
+//   - a high surrogate that no low surrogate follows is one U+FFFD, and it takes
+//     the unit after it along, so that unit is lost;
+//   - what is left at the end, a high surrogate with at most one byte after it,
+//     or one byte that is half a unit, is one U+FFFD.
+//
+// utf16.Decode does none of that last two. Java 11 also turns U+FFFE into
+// U+FFFD, which later JDKs don't; this keeps it, as they do.
 func decodeUTF16(data []byte, bigEndian bool) string {
-	units := make([]uint16, 0, len(data)/2)
-	for i := 0; i+1 < len(data); i += 2 {
+	unitAt := func(i int) rune {
 		if bigEndian {
-			units = append(units, uint16(data[i])<<8|uint16(data[i+1]))
-		} else {
-			units = append(units, uint16(data[i+1])<<8|uint16(data[i]))
+			return rune(data[i])<<8 | rune(data[i+1])
+		}
+		return rune(data[i+1])<<8 | rune(data[i])
+	}
+	runes := make([]rune, 0, len(data)/2+1)
+	i := 0
+	for len(data)-i >= 2 {
+		c := unitAt(i)
+		switch {
+		case c >= 0xD800 && c <= 0xDBFF: // high surrogate
+			if len(data)-i < 4 {
+				// nothing, or one byte, after it: it stays in the input, and the
+				// end of the input finds it malformed
+				runes = append(runes, utf8.RuneError)
+				return string(runes)
+			}
+			c2 := unitAt(i + 2)
+			if c2 < 0xDC00 || c2 > 0xDFFF {
+				runes = append(runes, utf8.RuneError)
+			} else {
+				runes = append(runes, utf16.DecodeRune(c, c2))
+			}
+			i += 4
+		case c >= 0xDC00 && c <= 0xDFFF: // low surrogate with no high one before it
+			runes = append(runes, utf8.RuneError)
+			i += 2
+		default:
+			runes = append(runes, c)
+			i += 2
 		}
 	}
-	decoded := string(utf16.Decode(units))
-	if len(data)%2 != 0 {
-		// A truncated string ends with the replacement character, as it does in
-		// Java.
-		decoded += string(utf8.RuneError)
+	if i < len(data) { // one byte that is half a unit
+		runes = append(runes, utf8.RuneError)
 	}
-	return decoded
+	return string(runes)
 }
 
 // fillLookupTable indexes the records by what they can be looked up on.

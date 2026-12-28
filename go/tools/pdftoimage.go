@@ -65,9 +65,6 @@ var _ Command = (*PDFToImage)(nil)
 func NewPDFToImage() *PDFToImage { return &PDFToImage{} }
 
 // Name is @Command(name = "render").
-//
-// Java's own name is "pdftoimage"; the dispatcher renames it, and
-// notbuilt.go's row has carried the new name since `track/tools`.
 func (p *PDFToImage) Name() string { return "render" }
 
 // Header is @Command(header = ...).
@@ -155,6 +152,10 @@ func (p *PDFToImage) Call() int {
 	}
 	defer document.Close()
 
+	if !document.CurrentAccessPermission().CanExtractContent() {
+		p.printlnErr("You do not have permission to render the document")
+		return 1
+	}
 	acroForm := form.AcroFormOfCatalog(document.DocumentCatalog())
 	if acroForm != nil && acroForm.NeedAppearances() {
 		if err := acroForm.RefreshAppearances(); err != nil {

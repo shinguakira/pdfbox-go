@@ -13,10 +13,11 @@ import (
 // package. Each fails without its fix.
 
 // TestStripperByAreaIsReusable pins the first: PDFTextStripperByArea overrides
-// processPage, and Java's version clears characterListMapping before walking
-// the page. The port's override left it holding the first extraction, so the
-// duplicate suppression treated every glyph of the second as already drawn and
-// the second result came back empty.
+// processPage, and Java's version clears the positions the duplicate
+// suppression remembers (a characterListMapping until PDFBOX-6353 moved it
+// into OverlappingTextFilter) before walking the page. The port's override left
+// them holding the first extraction, so the duplicate suppression treated every
+// glyph of the second as already drawn and the second result came back empty.
 //
 // The class documents itself as reusable: extractRegions "reset[s] the stored
 // text for the region so this class can be reused".

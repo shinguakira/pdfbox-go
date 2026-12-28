@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 )
 
@@ -176,6 +177,18 @@ func TestReadViewRewind(t *testing.T) {
 		t.Fatalf("Rewind: %v", err)
 	}
 	wantPosition(t, view, 3)
+
+	// Java asserts the whole message: "Invalid rewind parameter 4 at position 3
+	// would go before the beginning". The port's error wraps ErrInvalidPosition
+	// in front of that text, as every error in this package carries its kind.
+	err := Rewind(view, 4)
+	if !errors.Is(err, ErrInvalidPosition) {
+		t.Fatalf("Rewind(4) from position 3 = %v, want ErrInvalidPosition", err)
+	}
+	const wantMessage = "Invalid rewind parameter 4 at position 3 would go before the beginning"
+	if !strings.HasSuffix(err.Error(), wantMessage) {
+		t.Errorf("Rewind(4) from position 3 = %q, want it to end with %q", err, wantMessage)
+	}
 }
 
 func TestReadViewCreateView(t *testing.T) {

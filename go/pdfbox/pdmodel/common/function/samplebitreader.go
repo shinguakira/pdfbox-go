@@ -2,6 +2,7 @@ package function
 
 import (
 	"bufio"
+	"fmt"
 	"io"
 )
 
@@ -25,7 +26,14 @@ func newSampleBitReader(r io.Reader) *sampleBitReader {
 //
 // Java's readBits throws EOFException where the stream runs out; the port
 // returns io.EOF, which getSamples logs the way Java logs the IOException.
+//
+// It throws IllegalArgumentException, which is unchecked and which getSamples
+// does not catch, for a number of bits that is negative or more than the 64 a
+// long holds; the port panics.
 func (b *sampleBitReader) readBits(numBits int) (int64, error) {
+	if numBits < 0 || numBits > 64 {
+		panic(fmt.Sprintf("IllegalArgumentException: cannot read %d bits at once", numBits))
+	}
 	var value int64
 	for i := 0; i < numBits; i++ {
 		if b.bitOffset == 0 {

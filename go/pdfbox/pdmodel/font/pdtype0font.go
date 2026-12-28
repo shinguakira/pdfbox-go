@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/shinguakira/pdfbox-go/go/awt/geom"
 	"github.com/shinguakira/pdfbox-go/go/fontbox/cmap"
@@ -172,19 +173,19 @@ func (f *PDType0Font) fetchCMapUCS2() {
 		strName = name.Name()
 	}
 
-	// try to find the corresponding Unicode (UC2) CMap
+	// try to find the corresponding Unicode (UCS2) CMap
 	if strName == "" {
 		return
 	}
 	prdCMap, err := GetPredefinedCMap(strName)
 	if err != nil {
-		slog.Warn("Could not get UC2 map", "name", strName, "font", f.Name(), "err", err)
+		slog.Warn("Could not get UCS2 map", "name", strName, "font", f.Name(), "err", err)
 		return
 	}
 	ucs2Name := prdCMap.Registry() + "-" + prdCMap.Ordering() + "-UCS2"
 	cMapUCS2, err := GetPredefinedCMap(ucs2Name)
 	if err != nil {
-		slog.Warn("Could not get UC2 map", "name", strName, "font", f.Name(), "err", err)
+		slog.Warn("Could not get UCS2 map", "name", strName, "font", f.Name(), "err", err)
 		return
 	}
 	f.cMapUCS2 = cMapUCS2
@@ -224,7 +225,15 @@ func (f *PDType0Font) Height(code int) (float32, error) {
 
 // encodeCodePoint returns the bytes that draw the given code point.
 func (f *PDType0Font) encodeCodePoint(unicode int) ([]byte, error) {
-	return f.descendantFont.Encode(unicode, f)
+	if encodedCodepoint, ok := f.codepointToEncodingMap.get(unicode); ok {
+		return encodedCodepoint, nil
+	}
+	encodedCodepoint, err := f.descendantFont.Encode(unicode, f)
+	if err != nil {
+		return nil, err
+	}
+	f.codepointToEncodingMap.put(unicode, encodedCodepoint)
+	return encodedCodepoint, nil
 }
 
 // HasExplicitWidth reports whether the PDF gives a width for the glyph itself.
@@ -264,6 +273,19 @@ func (f *PDType0Font) standard14Width(code int) float32 { panic("not supported")
 // WidthFromFont returns the width the font program gives for the glyph.
 func (f *PDType0Font) WidthFromFont(code int) (float32, error) {
 	return f.descendantFont.WidthFromFont(code, f)
+}
+
+// isEncodedViaSubstitute reports whether encode answers with the glyph indexes
+// of a substitute font.
+//
+// Port of PDType0Font.isEncodedViaSubstitute (PDFBOX-6292): an Identity CMap
+// without ToUnicode says nothing about the code of a space, so the substitute's
+// glyph index for a space must not be taken for one.
+func (f *PDType0Font) isEncodedViaSubstitute() bool {
+	_, isType2 := f.descendantFont.(*PDCIDFontType2)
+	return !f.IsEmbedded() && isType2 &&
+		f.cMap != nil && strings.HasPrefix(f.cMap.Name(), "Identity-") &&
+		!f.dict.ContainsKey(cos.ToUnicode)
 }
 
 // IsEmbedded reports whether the font program is inside the PDF.
@@ -354,7 +376,12 @@ func (f *PDType0Font) unicodeFromFontCmap(code int, type2 *PDCIDFontType2) (stri
 	if len(codes) == 0 {
 		return "", false
 	}
-	return string(rune(uint16(codes[0]))), true
+	// a font cmap (format 12) can map the glyph to a supplementary character,
+	// which takes two chars
+	//
+	// Java's Character.toChars throws IllegalArgumentException for what is not
+	// a code point; the cmap readers keep every code at or below U+10FFFF.
+	return string(rune(codes[0])), true
 }
 
 // Name returns the name of the font as the PDF gives it.
@@ -364,6 +391,39 @@ func (f *PDType0Font) Name() string { return f.BaseFont() }
 func (f *PDType0Font) BoundingBox() (*fontutil.BoundingBox, error) {
 	// Will be cached by underlying font
 	return f.descendantFont.BoundingBox()
+}
+
+// StringWidth returns how wide the given text is in this font.
+//
+// Unlike the other fonts, a Type 0 font reads the codes back out of the bytes it
+// has encoded, because a code is not one byte long here.
+func (f *PDType0Font) StringWidth(text string) (float32, error) {
+	var width float32
+	for _, r := range text {
+		codePoint := int(r)
+		codePointWidth, ok := f.codepointToWidthMap.get(codePoint)
+		if !ok {
+			encodedBytes, err := f.encodeCodePoint(codePoint)
+			if err != nil {
+				return 0, err
+			}
+			in := bytes.NewReader(encodedBytes)
+			for in.Len() > 0 {
+				code, err := f.ReadCode(in)
+				if err != nil {
+					return 0, err
+				}
+				w, err := f.Width(code)
+				if err != nil {
+					return 0, err
+				}
+				codePointWidth += w
+			}
+			f.codepointToWidthMap.put(codePoint, codePointWidth)
+		}
+		width += codePointWidth
+	}
+	return width, nil
 }
 
 // ReadCode reads one character code from the stream.

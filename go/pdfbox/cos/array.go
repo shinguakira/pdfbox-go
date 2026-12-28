@@ -1,7 +1,6 @@
 package cos
 
 import (
-	"fmt"
 	"strings"
 )
 
@@ -386,31 +385,32 @@ func (a *Array) SetFloatArray(values []float32) {
 	}
 }
 
-// ToNameStringList returns the entries as name strings.
+// ToNameStringList returns the names among the entries, as strings.
 //
-// Java casts each entry to COSName and calls getName on it, so an entry that is
-// not a name raises ClassCastException and a null entry raises
-// NullPointerException. Both are unchecked, so the port panics.
+// Port of toCOSNameStringList, which has passed over an entry that is not a
+// name since PDFBOX-6321 (a034ce948): `.filter(COSName.class::isInstance)`
+// stands ahead of the cast that raised ClassCastException, and ahead of the
+// NullPointerException a null entry gave. The entries are read as they are
+// stored, so an indirect reference to a name is passed over as well.
 func (a *Array) ToNameStringList() []string {
-	out := make([]string, len(a.objects))
-	for i, item := range a.objects {
-		n, isName := item.(*Name)
-		if !isName {
-			panic(fmt.Sprintf("cos: %T cannot be cast to COSName", item))
+	out := make([]string, 0, len(a.objects))
+	for _, item := range a.objects {
+		if n, isName := item.(*Name); isName {
+			out = append(out, n.Name())
 		}
-		out[i] = n.Name()
 	}
 	return out
 }
 
-// ToStringStringList returns the entries as string values, with nil for an
-// entry that is not a string.
-func (a *Array) ToStringStringList() []*string {
-	out := make([]*string, len(a.objects))
-	for i, item := range a.objects {
-		if s, ok := item.(*StringObj); ok {
-			v := s.Value()
-			out[i] = &v
+// ToStringStringList returns the strings among the entries, as string values.
+//
+// Port of toCOSStringStringList, which has passed over an entry that is not a
+// string since PDFBOX-6321 (a034ce948), as ToNameStringList does for names.
+func (a *Array) ToStringStringList() []string {
+	out := make([]string, 0, len(a.objects))
+	for _, item := range a.objects {
+		if s, isString := item.(*StringObj); isString {
+			out = append(out, s.Value())
 		}
 	}
 	return out

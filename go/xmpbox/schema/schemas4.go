@@ -104,8 +104,8 @@ func newTiffSchemaAs(metadata xmptype.MetadataLike, prefix string) (Schema, erro
 // ArtistProperty returns the artist property, or nil.
 //
 // The field is declared as a ProperName and this getter asks for one; Java's
-// SetArtist stored a TextType, which is not a ProperNameType, so the value it
-// set was never visible here. See migration/JAVA-BUGS.md 54.
+// SetArtist stored a TextType before PDFBOX-6321, which is not a ProperNameType,
+// so the value it set was never visible here.
 func (s *TiffSchema) ArtistProperty() *xmptype.ProperNameType {
 	return PropertyAs[*xmptype.ProperNameType](&s.XMPSchema, TiffArtist)
 }
@@ -121,9 +121,9 @@ func (s *TiffSchema) Artist() string {
 
 // SetArtist sets the name of the artist.
 //
-// Java builds a plain TextType here, which its own getter cannot see. Built
-// from the field's declared type, ProperName, which is what InstanciateSimple
-// reads the declaration for. See migration/JAVA-BUGS.md 54.
+// Java builds it from the field's declared type, ProperName, since PDFBOX-6321,
+// which is what InstanciateSimple reads the declaration for. It built a plain
+// TextType before, which its own getter could not see.
 func (s *TiffSchema) SetArtist(text string) error {
 	property, err := s.InstanciateSimple(TiffArtist, text)
 	if err != nil {

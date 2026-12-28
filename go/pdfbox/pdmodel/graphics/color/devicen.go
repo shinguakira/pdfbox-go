@@ -402,13 +402,7 @@ func (c *PDDeviceN) InitialColor() *PDColor { return c.initialColor }
 // ColorantNames returns the names of the colorants.
 func (c *PDDeviceN) ColorantNames() []string {
 	if array, ok := c.array.GetObject(deviceNColorantNames).(*cos.Array); ok {
-		names := make([]string, 0, array.Size())
-		for i := 0; i < array.Size(); i++ {
-			if name, ok := array.GetObject(i).(*cos.Name); ok {
-				names = append(names, name.Name())
-			}
-		}
-		return names
+		return array.ToNameStringList()
 	}
 	return nil
 }

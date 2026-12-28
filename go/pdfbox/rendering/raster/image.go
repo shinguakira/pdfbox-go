@@ -67,6 +67,12 @@ type Image struct {
 	// Java's is a field of the one PageDrawer.
 	tiles map[tilingKey]*textureContext
 
+	// tilingCounts is how often that cache answered and how often it did not,
+	// which is the `hits` and `misses` of the same TilingPaintFactory. It is a
+	// pointer so that every copy Create makes counts into the same one, as the
+	// tiles are shared.
+	tilingCounts *tilingStatistic
+
 	// groups is the stack of open transparency groups, and secondary the
 	// alpha-only surface the innermost one is drawn onto in parallel.
 	groups    []groupFrame
@@ -106,6 +112,7 @@ func NewImage(width, height int, imageType rendering.ImageType) *Image {
 		alphaConstant:       1,
 		antiAliasing:        true,
 		strokeNormalization: true,
+		tilingCounts:        &tilingStatistic{},
 		// PDFRenderer's defaults, which PageDrawer sets again.
 		renderingQuality:     true,
 		downscalingThreshold: 0.5,

@@ -47,9 +47,8 @@ func newSecurityHandlerFactory() *SecurityHandlerFactory {
 // If the given filter name or the given policy is already registered, an error
 // is returned; Java throws IllegalStateException. Java's javadoc promises both
 // ("If another handler was previously registered for the same filter name or
-// for the same policy name, an exception is thrown") and its code checks only
-// nameToHandler, so a duplicate policy silently takes the policy over. See
-// migration/JAVA-BUGS.md 26.
+// for the same policy name, an exception is thrown"), and its code checks both
+// since PDFBOX-6321; it checked only nameToHandler before.
 func (f *SecurityHandlerFactory) RegisterHandler(name string,
 	newForFilter func() SecurityHandler, policyKey string,
 	newForPolicy func(ProtectionPolicy) SecurityHandler) error {

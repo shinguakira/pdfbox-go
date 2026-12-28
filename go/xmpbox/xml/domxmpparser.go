@@ -847,16 +847,14 @@ func parseEndPacket(metadata *xmpbox.XMPMetadata, pi *ProcessingInstruction) err
 		return NewXmpParsingError(XpacketBadEnd,
 			"Expected xpacket 'end' attribute (must be present and placed in first)")
 	}
-	// Java indexes the sixth character without checking the length, which
-	// raises StringIndexOutOfBoundsException for a shorter instruction --
-	// unchecked, so it escapes the XmpParsingException a caller catches. A
-	// shorter instruction gets the same answer as a sixth character that is
-	// neither 'r' nor 'w'. See migration/JAVA-BUGS.md 56.
-	//
-	// Apache has since made the same check, in 642cbcc0f (PDFBOX-6334), and
-	// dropped the trailing space from the message while it was there; the text
-	// below follows the Java as it now stands.
-	if len(xpackData) < 6 {
+	// Java checks the length since PDFBOX-6334 (642cbcc0f), and a shorter
+	// instruction gets the same answer as a sixth character that is neither 'r'
+	// nor 'w'. It indexed the sixth character without checking the length
+	// before, which raised StringIndexOutOfBoundsException for a shorter
+	// instruction -- unchecked, so it escaped the XmpParsingException a caller
+	// catches. The bound is 7, which takes in the closing quote of end='X'; the
+	// message dropped its trailing space in the same commit.
+	if len(xpackData) < 7 {
 		return NewXmpParsingError(XpacketBadEnd,
 			"Expected xpacket 'end' attribute with value 'r' or 'w'")
 	}

@@ -107,12 +107,7 @@ func ParseHexString(hex string) (*StringObj, error) {
 		start++
 	}
 
-	// PDFBOX-6321 (Apache 2daf9b1be): the offset Java computed was never used,
-	// so it indexed from zero and read the leading whitespace itself as hex
-	// digits -- only the *length* of that whitespace was honoured. Apache now
-	// indexes from start, and so does this. The entry that was JAVA-BUGS.md 11
-	// called the defect unobservable, which was wrong: a hex string with
-	// leading whitespace parses to different bytes either way.
+	// The digits are read from start, not from zero: PDFBOX-6321 (2daf9b1be).
 	length := end - start
 	uneven := length%2 != 0
 	if uneven {
@@ -121,10 +116,9 @@ func ParseHexString(hex string) (*StringObj, error) {
 
 	out := make([]byte, 0, (length+1)/2)
 	for i := 0; i < length; i += 2 {
-		hi, lo := hexValue(hex[start+i]), hexValue(hex[start+i+1])
-		value := 16*hi + lo
+		value := 16*hexValue(hex[start+i]) + hexValue(hex[start+i+1])
 		switch {
-		case hi >= 0 && lo >= 0:
+		case value >= 0:
 			out = append(out, byte(value))
 		case ForceParsing:
 			slog.Warn("cos: encountered a malformed hex string")
@@ -134,10 +128,10 @@ func ParseHexString(hex string) (*StringObj, error) {
 		}
 	}
 	if uneven {
-		hi := hexValue(hex[start+length])
+		value := 16 * hexValue(hex[start+length])
 		switch {
-		case hi >= 0:
-			out = append(out, byte(16*hi))
+		case value >= 0:
+			out = append(out, byte(value))
 		case ForceParsing:
 			slog.Warn("cos: encountered a malformed hex string")
 			out = append(out, '?')
@@ -152,21 +146,22 @@ func ParseHexString(hex string) (*StringObj, error) {
 // isPDFWhitespaceByte reports whether b is whitespace for the purposes of
 // trimming a hex string.
 //
-// Java uses Character.isWhitespace on a char. The port checks the ASCII set,
-// which is what appears between angle brackets in a PDF.
+// Java asks Character.isWhitespace of a char. The bytes a PDF holds between the
+// angle brackets are the chars below U+0100, and of those it is true for U+0009
+// to U+000D, U+001C to U+001F and U+0020.
 func isPDFWhitespaceByte(b byte) bool {
 	switch b {
-	case ' ', '\t', '\n', '\r', '\f', '\v':
+	case '\t', '\n', '\v', '\f', '\r', 0x1C, 0x1D, 0x1E, 0x1F, ' ':
 		return true
 	}
 	return false
 }
 
-// hexValue returns the value of a hex digit, or -1 if it is not one.
+// hexValue returns the value of a hex digit, or -256 if it is not one, so that
+// two digits can be combined before the result is checked.
 //
-// Port of org.apache.pdfbox.util.Hex.getHexValue. That class will move to
-// pdfbox/util when more of it is needed; only this and the digit table are used
-// so far.
+// Port of org.apache.pdfbox.util.Hex.getHexValue. `pdfbox/util` has the same
+// port as HexValue, but it imports this package and cannot be imported here.
 func hexValue(c byte) int {
 	switch {
 	case c >= '0' && c <= '9':
@@ -176,7 +171,7 @@ func hexValue(c byte) int {
 	case c >= 'A' && c <= 'F':
 		return int(c-'A') + 10
 	}
-	return -1
+	return -256
 }
 
 // ForceHexForm reports whether the string is written in hex regardless of its

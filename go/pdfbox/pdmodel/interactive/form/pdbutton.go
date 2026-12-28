@@ -144,7 +144,7 @@ func (f *PDButton) ExportValues() []string {
 		}
 		return []string{stringValue}
 	case *cos.Array:
-		return stringList(value)
+		return value.ToStringStringList()
 	}
 	return []string{}
 }
