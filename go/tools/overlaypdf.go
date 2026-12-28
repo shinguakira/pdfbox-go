@@ -99,7 +99,7 @@ type overlayInput struct {
 }
 
 // Call overlays the document and writes out the result.
-func (o *OverlayPDF) Call() int {
+func (o *OverlayPDF) Call() (retcode int) {
 	overlayer := multipdf.NewOverlay()
 	position, err := overlayPosition(o.position)
 	if err != nil {
@@ -112,21 +112,24 @@ func (o *OverlayPDF) Call() int {
 	encryption := newOutputEncryption(o.password, &o.ownerPassword)
 	// the input document comes first, the overlay documents follow
 	var documents []overlayInput
-	retcode := o.overlay(overlayer, encryption, &documents)
-
-	// close the input files AFTER saving the resulting file as some
-	// streams are shared among the input and the output files
-	for _, each := range documents {
-		if err := each.document.Close(); err != nil {
-			o.reportOverlayError(err)
-			// Java sets its retcode here, and a return inside the try has chosen
-			// its value already: only a run that got to the end answers it.
-			if retcode == ExitOK {
-				retcode = 4
+	// Java's finally, which runs whether the try ends by a return or by an
+	// exception: a panic is the exception here, and it goes on to the caller
+	// after the documents are closed.
+	defer func() {
+		// close the input files AFTER saving the resulting file as some
+		// streams are shared among the input and the output files
+		for _, each := range documents {
+			if err := each.document.Close(); err != nil {
+				o.reportOverlayError(err)
+				// Java sets its retcode here, and a return inside the try has chosen
+				// its value already: only a run that got to the end answers it.
+				if retcode == ExitOK {
+					retcode = 4
+				}
 			}
 		}
-	}
-	return retcode
+	}()
+	return o.overlay(overlayer, encryption, &documents)
 }
 
 // overlay is the body of Java's try, and answers its exit code: 1 for the

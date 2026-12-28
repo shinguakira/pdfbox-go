@@ -177,6 +177,33 @@ func TestOverlayReportsAMissingFile(t *testing.T) {
 	}
 }
 
+// TestOverlayClosesItsDocumentsWhereTheOverlayThrows is the finally of call(),
+// which closes every document the command opened whether or not the try got to
+// its end.
+//
+// A default overlay with no page is the IndexOutOfBoundsException of
+// getPage(0). It is a RuntimeException, so `catch (IOException)` does not take
+// it: it leaves call() and picocli answers 1, after the finally has run. A
+// document that is closed no longer holds its file, and Windows refuses to
+// remove a file that is still open, which is how this test sees it. Where
+// removing an open file works, the test cannot tell.
+func TestOverlayClosesItsDocumentsWhereTheOverlayThrows(t *testing.T) {
+	dir := t.TempDir()
+	input := writePages(t, filepath.Join(dir, "input.pdf"), 1)
+	noPages := writePages(t, filepath.Join(dir, "noPages.pdf"), 0)
+
+	code, _, stderr := runCommand(tools.NewOverlayPDF(),
+		"-i", input, "-default", noPages, "-o", filepath.Join(dir, "out.pdf"))
+	if code != 1 {
+		t.Errorf("exited %d (%s), want 1", code, stderr)
+	}
+	for _, file := range []string{input, noPages} {
+		if err := os.Remove(file); err != nil {
+			t.Errorf("%s was left open: %v", filepath.Base(file), err)
+		}
+	}
+}
+
 // TestOverlayNeedsBothOptions is `required = true` on the input and the output.
 func TestOverlayNeedsBothOptions(t *testing.T) {
 	dir := t.TempDir()
