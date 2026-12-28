@@ -35,7 +35,13 @@ func getStencilImage(pdImage PDImage, paint goimagecolor.Color) (goimage.Image, 
 	// compose to ARGB -- straight colour, as TYPE_INT_ARGB holds it, so that a
 	// pixel whose alpha is cleared below keeps the paint's colour.
 	masked := goimage.NewNRGBA(goimage.Rect(0, 0, width, height))
-	fill := goimagecolor.NRGBAModel.Convert(paint).(goimagecolor.NRGBA)
+	// Java fills the image with its Paint, so no cast stands behind this; the
+	// model always answers an NRGBA.
+	converted := goimagecolor.NRGBAModel.Convert(paint)
+	fill, isNRGBA := converted.(goimagecolor.NRGBA)
+	if !isNRGBA {
+		panic(fmt.Sprintf("image: NRGBAModel converted the paint to a %T, not an NRGBA", converted))
+	}
 	for y := 0; y < height; y++ {
 		for x := 0; x < width; x++ {
 			masked.SetNRGBA(x, y, fill)
