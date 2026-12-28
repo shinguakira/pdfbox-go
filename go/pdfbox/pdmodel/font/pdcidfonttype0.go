@@ -97,8 +97,8 @@ func NewPDCIDFontType0(fontDictionary *cos.Dictionary,
 				// PDFBOX-3515: OpenType fonts are loaded as CFFType1Font
 				//
 				// Java casts here, which throws ClassCastException where the
-				// substitute's CFF is neither kind.
-				type1 := cffFont.(*cff.CFFType1Font)
+				// substitute's CFF is neither kind; castFont panics the same way.
+				type1 := castFont[*cff.CFFType1Font](cffFont)
 				f.cidFont = nil
 				f.t1Font = type1
 				font = type1
