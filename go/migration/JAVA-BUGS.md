@@ -4,7 +4,7 @@ Defects and surprising behaviour noticed in the Java source during the port. The
 
 ## The entries
 
-Where each one stands on both sides, as `fixed`, `partial` or `not`. **Upstream** carries Apache's commit and issue where it is fixed; **Go** the commits from [`track/java-bug-fixes`](tasks/track-java-bug-fixes.md).
+Where each one stands on both sides, as `fixed`, `partial` or `not`. Entry 51 alone reads `closed` on both sides: it was judged not to be a bug, so there is nothing to fix. **Upstream** carries Apache's commit and issue where it is fixed; **Go** the commits from [`track/java-bug-fixes`](tasks/track-java-bug-fixes.md).
 
 | # | Upstream | Go | Entry |
 | ---: | --- | --- | --- |
@@ -46,7 +46,7 @@ Where each one stands on both sides, as `fixed`, `partial` or `not`. **Upstream*
 | 48 | not | not | [`PDDocumentCatalog.getAcroForm()` changes the document it is asked to read](#48-pddocumentcataloggetacroform-changes-the-document-it-is-asked-to-read) |
 | 49 | fixed `b4fa2456d` PDFBOX-6321 | fixed `fc1dd054a` | `PageDrawer.drawTilingPattern` restores nothing when the pattern stream fails |
 | 50 | fixed `4575810bc` PDFBOX-6321 | fixed `e9d935eb2` | `PageDrawer.showAnnotation` leaves the page rotated when an annotation fails |
-| 51 | not | fixed `de70d9377` | [`PDColorSpace.create` drops the resources when it builds a pattern's underlying colour space](#51-pdcolorspacecreate-drops-the-resources-when-it-builds-a-patterns-underlying-colour-space) |
+| 51 | closed | closed | [`PDColorSpace.create` drops the resources when it builds a pattern's underlying colour space](#51-pdcolorspacecreate-drops-the-resources-when-it-builds-a-patterns-underlying-colour-space) |
 | 52 | fixed `e6071ae77` PDFBOX-6321 | not | [`XMPSchema.reorganizeAltOrder` dereferences a missing `xml:lang`](#52-xmpschemareorganizealtorder-dereferences-a-missing-xmllang) |
 | 53 | fixed `672b3701d` PDFBOX-6378 | fixed `871e3f1a1` | `XMPSchema.merge` stops at the first value both schemas already have |
 | 54 | fixed `509ca9e05` PDFBOX-6321 | fixed `e140bf495` | `TiffSchema.setArtist` stores a type its own getter cannot see |
@@ -442,9 +442,9 @@ Everything else that recurses in this method passes them on: `PDIndexed`, `PDSep
 
 What it costs: `[/Pattern /DeviceRGB]` works, because a device name needs no resources, and `[/Pattern [/ICCBased 5 0 R]]` works, because the array carries itself. `[/Pattern /CS1]`, naming a colour space in the page's `/ColorSpace` dictionary, does not — with `resources` null the name falls past every device arm and out of the bottom of the method, which throws `MissingResourceException`. The default colour space substitutions (`/DefaultRGB` and its two siblings) are skipped for the same reason.
 
-**What correct would be** `PDColorSpace.create(array.get(1), resources, wasDefault)`, as the three sibling recursions do.
+**What correct would be** The Java as it stands, so this entry is closed as not a bug. Viewers disagree on whether the underlying colour space of a `/Pattern` colour space may be given as a resource name. For `[/Pattern /cs2]` with `/cs2 /DeviceRGB` in the page's `/ColorSpace` dictionary, Firefox and Edge draw the uncoloured patterns. Chrome and Adobe Acrobat do not, and a tool that writes PDFs has to stay compatible with them, so it is unlikely to write such a file.
 
-**In the Go** fixed. `go/pdfbox/pdmodel/graphics/color/create.go`, the `cos.Pattern` case of `createFromArray`, calls the one-argument `Create` and says why above the line. The `/Pattern` arm builds its underlying colour space with `CreateWithResources(array.Get(1), resources, wasDefault)`, the three-argument form the indexed, separation and DeviceN recursions beside it already use, so `[/Pattern /CS1]` resolves `/CS1` through the resources the `PDPattern` on the same line is given. Tested by `TestPatternResolvesItsUnderlyingSpaceThroughTheResources` in `go/pdfbox/pdmodel/graphics/pattern/javabug51_test.go` — the test lives in the `pattern` package because `PDPattern` does — with `TestPatternWithAnInlineUnderlyingSpaceIsUnchanged` beside it for the shape that already worked.
+**In the Go** kept. `go/pdfbox/pdmodel/graphics/color/create.go`, the `cos.Pattern` case of `createFromArray`, builds the underlying colour space with the one-argument `Create`, as the Java does, and says so above the line. `[/Pattern /CS1]` fails with `ErrMissingResource` where the Java throws `MissingResourceException`. The Go resolved the name through the resources (`de70d9377`) until this entry was closed.
 
 ---
 

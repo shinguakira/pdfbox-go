@@ -179,10 +179,9 @@ func createFromArray(array *cos.Array, resources ResourcesLike,
 		//
 		// It also builds it with the one-argument create, which passes no
 		// resources on, so an underlying colour space given as a resource name
-		// could not be resolved. The resources go with it here, as they do in
-		// the indexed, separation and DeviceN recursions above. See
-		// migration/JAVA-BUGS.md 51.
-		underlying, err := CreateWithResources(array.Get(1), resources, wasDefault)
+		// cannot be resolved. Ported as written: migration/JAVA-BUGS.md 51
+		// records why that is not treated as a bug.
+		underlying, err := Create(array.Get(1))
 		if err != nil {
 			return nil, err
 		}
