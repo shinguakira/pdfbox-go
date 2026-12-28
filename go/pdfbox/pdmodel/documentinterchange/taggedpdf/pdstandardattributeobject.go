@@ -6,6 +6,7 @@
 package taggedpdf
 
 import (
+	"fmt"
 	"log/slog"
 
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/cos"
@@ -271,24 +272,34 @@ func (a *PDStandardAttributeObject) SetArrayOfNumber(name string, values []float
 
 // GetColor returns a colour attribute, or nil. Java declares it protected.
 //
-// Java casts the entry to COSArray without a check, so anything else throws;
-// the port asserts the same way.
+// Java casts the entry to COSArray without a check, so anything else throws
+// ClassCastException; the port panics with the type it found.
 func (a *PDStandardAttributeObject) GetColor(name string) *color.PDGamma {
 	c := a.Dictionary().GetDictionaryObject(cos.GetPDFName(name))
 	if c == nil {
 		return nil
 	}
-	return color.NewPDGammaOfArray(c.(*cos.Array))
+	array, isArray := c.(*cos.Array)
+	if !isArray {
+		panic(fmt.Sprintf("taggedpdf: the attribute %s is a %T, not an array", name, c))
+	}
+	return color.NewPDGammaOfArray(array)
 }
 
 // GetColorOrFourColors returns one colour, four of them, or nil where the entry
 // is missing or is an array of another length. Java declares it protected.
+//
+// Java casts the entry to COSArray without a check, so anything else throws
+// ClassCastException; the port panics with the type it found.
 func (a *PDStandardAttributeObject) GetColorOrFourColors(name string) any {
 	c := a.Dictionary().GetDictionaryObject(cos.GetPDFName(name))
 	if c == nil {
 		return nil
 	}
-	array := c.(*cos.Array)
+	array, isArray := c.(*cos.Array)
+	if !isArray {
+		panic(fmt.Sprintf("taggedpdf: the attribute %s is a %T, not an array", name, c))
+	}
 	switch array.Size() {
 	case 3:
 		// only one colour
