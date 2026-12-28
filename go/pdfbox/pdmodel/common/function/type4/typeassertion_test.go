@@ -15,8 +15,9 @@ package type4
 // throws ClassCastException, so none of them may be the single-value form. The
 // test below reads the package's own source and says so, which is a rule a
 // reviewer does not have to remember and a new operator cannot quietly break.
-// gofmt, go vet and go test do not check this; forcetypeassert, which is not in
-// this repository's gate, would.
+// gofmt, go vet and go test do not check this. forcetypeassert, which is in this
+// repository's gate, checks it for every package; this test stays because it
+// runs with go test.
 
 import (
 	"go/ast"
