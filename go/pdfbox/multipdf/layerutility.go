@@ -136,7 +136,7 @@ func (u *LayerUtility) ImportPageAsFormOfPage(sourceDoc *pdmodel.PDDocument,
 
 	// Transfer some values from page to form
 	if err := u.transferDict(page.Dictionary(),
-		&formXObject.COSObject().(*cos.Stream).Dictionary, pageToFormFilter); err != nil {
+		&formXObject.Stream().Dictionary, pageToFormFilter); err != nil {
 		return nil, err
 	}
 
@@ -293,8 +293,7 @@ func (u *LayerUtility) importOcProperties(srcDoc *pdmodel.PDDocument) error {
 	if dstOCProperties != nil {
 		return u.cloner.CloneMerge(srcOCProperties, dstOCProperties)
 	}
-	cloned, err := u.cloner.CloneDictionaryForNewDocument(
-		srcOCProperties.COSObject().(*cos.Dictionary))
+	cloned, err := u.cloner.CloneDictionaryForNewDocument(srcOCProperties.Dictionary())
 	if err != nil {
 		return err
 	}

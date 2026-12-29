@@ -231,8 +231,20 @@ func (e *PDEncryption) RecipientsLength() int {
 // RecipientStringAt returns the string at the given index of the Recipients
 // field.
 func (e *PDEncryption) RecipientStringAt(i int) *cos.StringObj {
-	array := e.dictionary.GetItem(cos.Recipients).(*cos.Array)
-	return array.Get(i).(*cos.StringObj)
+	// Java casts the entry to COSArray and the element to COSString without
+	// checking, so one of another type throws ClassCastException; the port
+	// panics, naming the type found.
+	item := e.dictionary.GetItem(cos.Recipients)
+	array, isArray := item.(*cos.Array)
+	if !isArray {
+		panic(fmt.Sprintf("encryption: /Recipients is a %T, not an array", item))
+	}
+	element := array.Get(i)
+	recipient, isString := element.(*cos.StringObj)
+	if !isString {
+		panic(fmt.Sprintf("encryption: /Recipients element %d is a %T, not a string", i, element))
+	}
+	return recipient
 }
 
 // StdCryptFilterDictionary returns the standard crypt filter.

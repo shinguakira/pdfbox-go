@@ -520,7 +520,11 @@ public class DomXmpParser
     private void manageStructuredType(XMPMetadata xmp, Element property, String prefix, ComplexPropertyContainer container)
             throws XmpParsingException
     {
-        if (DomHelper.isParseTypeResource(property))
+        // rdf:parseType="Resource" (XMP Specification Part 1, 7.9.2.3) or fields written as attributes of an
+        // empty structure element (7.9.2.4)
+        // Unknown attributes, e.g. stRef:originalDocumentID, are rejected in strict mode, like unknown child
+        // elements, and kept as text in lenient mode.
+        if (DomHelper.isParseTypeResource(property) || DomHelper.getFirstChildElement(property) == null)
         {
             AbstractStructuredType ast = parseLiDescription(xmp, DomHelper.getQName(property), property);
             if (ast != null)
@@ -648,7 +652,17 @@ public class DomXmpParser
                     throw new XmpParsingException(ErrorType.NoType,
                         "Property '" + name + "' not defined in " + property.getNamespaceURI());
                 }
-                PropertyType ptype = tm.getStructuredPropMapping(dtype.type()).getPropertyType(name);
+                PropertyType ptype = null;
+                if (dtype.type().isStructured())
+                {
+                    ptype = tm.getStructuredPropMapping(dtype.type()).getPropertyType(name);
+                }
+                else if (strictParsing)
+                {
+                    // PDFBOX-6447
+                    throw new XmpParsingException(ErrorType.InvalidType,
+                        "Property '" + name + "' is not a structured type");
+                }
                 // create property
                 createProperty(xmp, property, ptype, parentContainer);
             }
@@ -813,9 +827,25 @@ public class DomXmpParser
             }
             if (type.card().isArray())
             {
+                Element bagOrSeq = DomHelper.getUniqueElementChild(liDescriptionElementChild);
+                if (bagOrSeq == null)
+                {
+                    if (strictParsing)
+                    {
+                        String whatFound = liDescriptionElementChild.getFirstChild() == null ? "nothing" : "Text";
+                        throw new XmpParsingException(ErrorType.Format, "Invalid array definition, expecting "
+                                + type.card() + " and found " + whatFound
+                                + " [prefix=" + prefix + "; name=" + name + "]");
+                    }
+                    // same as in manageArray(): skip if empty, else keep as text
+                    if (liDescriptionElementChild.getFirstChild() != null)
+                    {
+                        manageSimpleType(xmp, liDescriptionElementChild, Types.Text, ast.getContainer());
+                    }
+                    continue;
+                }
                 ArrayProperty array = tm.createArrayProperty(namespace, prefix, name, type.card());
                 ast.getContainer().addProperty(array);
-                Element bagOrSeq = DomHelper.getUniqueElementChild(liDescriptionElementChild);
                 List<Element> lis = DomHelper.getElementChildren(bagOrSeq);
                 for (Element element2 : lis)
                 {
@@ -1139,7 +1169,7 @@ public class DomXmpParser
         for (int i = 0; i < attributes.getLength(); ++i)
         {
             Attr attr = (Attr) attributes.item(i);
-            if (XMLConstants.XMLNS_ATTRIBUTE.equals(attr.getPrefix()) ||
+            if (XMLConstants.XMLNS_ATTRIBUTE_NS_URI.equals(attr.getNamespaceURI()) ||
                 XMLConstants.XML_NS_URI.equals(attr.getNamespaceURI()) ||
                 XmpConstants.DEFAULT_RDF_PREFIX.equals(attr.getPrefix()))
             {

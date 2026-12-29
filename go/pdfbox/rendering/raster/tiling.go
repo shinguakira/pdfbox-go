@@ -14,6 +14,7 @@ package raster
 // instead of inferred from one.
 
 import (
+	"fmt"
 	goimage "image"
 	goimagecolor "image/color"
 	"math"
@@ -101,8 +102,14 @@ func straightImage(img goimage.Image) *goimage.NRGBA {
 	out := goimage.NewNRGBA(goimage.Rect(0, 0, bounds.Dx(), bounds.Dy()))
 	for y := 0; y < bounds.Dy(); y++ {
 		for x := 0; x < bounds.Dx(); x++ {
-			out.SetNRGBA(x, y, goimagecolor.NRGBAModel.Convert(
-				img.At(bounds.Min.X+x, bounds.Min.Y+y)).(goimagecolor.NRGBA))
+			// Java holds the tile as a BufferedImage, so no cast stands behind this;
+			// the model always answers an NRGBA.
+			converted := goimagecolor.NRGBAModel.Convert(img.At(bounds.Min.X+x, bounds.Min.Y+y))
+			straight, isNRGBA := converted.(goimagecolor.NRGBA)
+			if !isNRGBA {
+				panic(fmt.Sprintf("raster: NRGBAModel converted a pixel to a %T, not an NRGBA", converted))
+			}
+			out.SetNRGBA(x, y, straight)
 		}
 	}
 	return out

@@ -5,6 +5,8 @@
 package measurement
 
 import (
+	"fmt"
+
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/cos"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/common"
 )
@@ -286,8 +288,8 @@ func (d *PDRectlinearMeasureDictionary) SetScaleRatio(scaleRatio string) {
 //
 // Java casts each element to COSDictionary without a check and does not
 // dereference an indirect one, using get rather than getObject; the port does
-// the same, so a file that stores them indirectly makes it throw where Java
-// throws.
+// the same, so a file that stores them indirectly makes it panic where Java
+// throws ClassCastException. The panic names the type it found.
 func numberFormatsOf(dict *cos.Dictionary, key *cos.Name) []*PDNumberFormatDictionary {
 	array := dict.GetCOSArray(key)
 	if array == nil {
@@ -295,7 +297,12 @@ func numberFormatsOf(dict *cos.Dictionary, key *cos.Name) []*PDNumberFormatDicti
 	}
 	retval := make([]*PDNumberFormatDictionary, array.Size())
 	for i := 0; i < array.Size(); i++ {
-		retval[i] = NewPDNumberFormatDictionaryOf(array.Get(i).(*cos.Dictionary))
+		element := array.Get(i)
+		format, isDictionary := element.(*cos.Dictionary)
+		if !isDictionary {
+			panic(fmt.Sprintf("measurement: a number format is a %T, not a dictionary", element))
+		}
+		retval[i] = NewPDNumberFormatDictionaryOf(format)
 	}
 	return retval
 }

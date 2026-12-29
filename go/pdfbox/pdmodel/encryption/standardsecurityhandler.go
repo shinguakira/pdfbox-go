@@ -275,8 +275,15 @@ func (h *StandardSecurityHandler) PrepareForDecryption(encryption *PDEncryption,
 // test/encryption/encrypted_doc_no_id.pdf.
 func getDocumentIDBytes(documentIDArray *cos.Array) []byte {
 	if documentIDArray != nil && documentIDArray.Size() != 0 {
-		// Java casts the first element to COSString without checking.
-		id := documentIDArray.GetObject(0).(*cos.StringObj)
+		// Java casts the first element to COSString without checking, so one of
+		// another type throws ClassCastException; the port panics, naming the type
+		// found.
+		first := documentIDArray.GetObject(0)
+		id, isString := first.(*cos.StringObj)
+		if !isString {
+			panic(fmt.Sprintf("encryption: the first element of the document ID is a %T, not a string",
+				first))
+		}
 		return id.Bytes()
 	}
 	return []byte{}
@@ -518,7 +525,15 @@ func (h *StandardSecurityHandler) prepareEncryptionDictRev234(ownerPassword, use
 		document.COSDocument().SetDocumentID(idArray)
 	}
 
-	id := idArray.GetObject(0).(*cos.StringObj)
+	// Java casts the first element to COSString without checking, so one of
+	// another type throws ClassCastException; the port panics, naming the type
+	// found.
+	first := idArray.GetObject(0)
+	id, isString := first.(*cos.StringObj)
+	if !isString {
+		panic(fmt.Sprintf("encryption: the first element of the document ID is a %T, not a string",
+			first))
+	}
 	ownerBytes, err := h.ComputeOwnerPassword(ownerPasswordBytes, userPasswordBytes, revision,
 		length)
 	if err != nil {

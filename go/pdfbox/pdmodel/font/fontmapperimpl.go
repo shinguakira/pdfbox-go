@@ -281,7 +281,7 @@ func (f *fontMapperImpl) GetTrueTypeFont(baseFont string,
 	fontDescriptor *PDFontDescriptor) *FontMapping[*ttf.TrueTypeFont] {
 	var trueTypeFont *ttf.TrueTypeFont
 	if font := f.findFont(FontFormatTTF, baseFont); font != nil {
-		trueTypeFont = font.(*ttf.TrueTypeFont)
+		trueTypeFont = castFont[*ttf.TrueTypeFont](font)
 	}
 	if trueTypeFont != nil {
 		return NewFontMapping(trueTypeFont, false)
@@ -289,7 +289,7 @@ func (f *fontMapperImpl) GetTrueTypeFont(baseFont string,
 	// fallback - todo: i.e. fuzzy match
 	fontName := getFallbackFontName(fontDescriptor)
 	if font := f.findFont(FontFormatTTF, fontName); font != nil {
-		trueTypeFont = font.(*ttf.TrueTypeFont)
+		trueTypeFont = castFont[*ttf.TrueTypeFont](font)
 	}
 	if trueTypeFont == nil {
 		// we have to return something here as TTFs aren't strictly required on
@@ -323,15 +323,28 @@ func (f *fontMapperImpl) GetFontBoxFont(baseFont string,
 // substitute, or nil.
 func (f *fontMapperImpl) findFontBoxFont(postScriptName string) fontbox.FontBoxFont {
 	if font := f.findFont(FontFormatPFB, postScriptName); font != nil {
-		return font.(*type1.Type1Font)
+		return castFont[*type1.Type1Font](font)
 	}
 	if font := f.findFont(FontFormatTTF, postScriptName); font != nil {
-		return font.(*ttf.TrueTypeFont)
+		return castFont[*ttf.TrueTypeFont](font)
 	}
 	if font := f.findFont(FontFormatOTF, postScriptName); font != nil {
-		return font.(*ttf.OpenTypeFont)
+		return castFont[*ttf.OpenTypeFont](font)
 	}
 	return nil
+}
+
+// castFont is the cast Java writes where it wants one kind of font out of a
+// FontBoxFont: (TrueTypeFont), (Type1Font), (OpenTypeFont) or (CFFType1Font).
+// It throws ClassCastException for a font of any other kind, which is unchecked,
+// so the panic is that; it names the type it was handed.
+func castFont[T fontbox.FontBoxFont](font fontbox.FontBoxFont) T {
+	cast, isCast := font.(T)
+	if !isCast {
+		var want T
+		panic(fmt.Sprintf("font: %T is not a %T", font, want))
+	}
+	return cast
 }
 
 // findFont finds a font with the given PostScript name, or a suitable
@@ -416,12 +429,12 @@ func (f *fontMapperImpl) GetCIDFont(baseFont string, fontDescriptor *PDFontDescr
 	cidSystemInfo *PDCIDSystemInfo) *CIDFontMapping {
 	// try name match or substitute with OTF
 	if font := f.findFont(FontFormatOTF, baseFont); font != nil {
-		return NewCIDFontMapping(font.(*ttf.OpenTypeFont), nil, false)
+		return NewCIDFontMapping(castFont[*ttf.OpenTypeFont](font), nil, false)
 	}
 
 	// try name match or substitute with TTF
 	if font := f.findFont(FontFormatTTF, baseFont); font != nil {
-		return NewCIDFontMapping(nil, font.(*ttf.TrueTypeFont), false)
+		return NewCIDFontMapping(nil, castFont[*ttf.TrueTypeFont](font), false)
 	}
 
 	if cidSystemInfo != nil && fontDescriptor != nil {

@@ -53,6 +53,7 @@ import org.apache.xmpbox.type.ResourceEventType;
 import org.apache.xmpbox.type.ResourceRefType;
 import org.apache.xmpbox.type.TextType;
 
+import org.apache.xmpbox.type.VersionType;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -67,6 +68,38 @@ import org.junit.jupiter.api.Test;
  */
 class DomXmpParserTest
 {
+    /**
+     * Structures with their fields written as attributes of the property element (XMP Specification Part 1,
+     * 7.9.2.4), as Adobe XMPCore writes them by default.
+     *
+     * @throws XmpParsingException
+     */
+    @Test
+    void testStructureWithFieldAttributes() throws XmpParsingException
+    {
+        String s = "<?xpacket begin=\"\uFEFF\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n" +
+                "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n" +
+                "  <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n" +
+                "    <rdf:Description rdf:about=\"\"\n" +
+                "        xmlns:xmpTPg=\"http://ns.adobe.com/xap/1.0/t/pg/\"\n" +
+                "        xmlns:stDim=\"http://ns.adobe.com/xap/1.0/sType/Dimensions#\"\n" +
+                "        xmlns:xmpMM=\"http://ns.adobe.com/xap/1.0/mm/\"\n" +
+                "        xmlns:stRef=\"http://ns.adobe.com/xap/1.0/sType/ResourceRef#\">\n" +
+                "      <xmpTPg:MaxPageSize stDim:w=\"8.5\" stDim:h=\"11.0\" stDim:unit=\"inch\"/>\n" +
+                "      <xmpMM:DerivedFrom stRef:instanceID=\"xmp.iid:21F0677BA22168118A6D9A879C818256\"\n" +
+                "          stRef:documentID=\"xmp.did:01801174072068118A6D9A879C818256\"/>\n" +
+                "    </rdf:Description>\n" +
+                "  </rdf:RDF>\n" +
+                "</x:xmpmeta>\n" +
+                "<?xpacket end=\"w\"?>";
+        XMPMetadata xmp = new DomXmpParser().parse(s.getBytes(StandardCharsets.UTF_8));
+        DimensionsType maxPageSize = (DimensionsType) xmp.getPageTextSchema().getProperty(XMPPageTextSchema.MAX_PAGE_SIZE);
+        assertEquals("DimensionsType{8.5 x 11.0 inch}", maxPageSize.toString());
+        ResourceRefType derivedFrom = xmp.getXMPMediaManagementSchema().getDerivedFromProperty();
+        assertEquals("xmp.iid:21F0677BA22168118A6D9A879C818256", derivedFrom.getInstanceID());
+        assertEquals("xmp.did:01801174072068118A6D9A879C818256", derivedFrom.getDocumentID());
+    }
+
     @Test
     void testPDFBox5649() throws IOException, XmpParsingException
     {
@@ -390,7 +423,12 @@ class DomXmpParserTest
                     "	</rdf:RDF>\n" +
                     "</x:xmpmeta>\n" +
                     "<?xpacket end=\"w\"?>";
+        // stRef:originalDocumentID, written by Photoshop in xmpMM:DerivedFrom, is not a ResourceRef field
         DomXmpParser xmpParser = new DomXmpParser();
+        XmpParsingException ex = assertThrows(XmpParsingException.class,
+                () -> xmpParser.parse(s.getBytes(StandardCharsets.UTF_8)));
+        assertEquals("No type defined for {http://ns.adobe.com/xap/1.0/sType/ResourceRef#}originalDocumentID", ex.getMessage());
+        xmpParser.setStrictParsing(false);
         XMPMetadata xmp = xmpParser.parse(s.getBytes(StandardCharsets.UTF_8));
         XMPMediaManagementSchema xmpMediaManagementSchema = xmp.getXMPMediaManagementSchema();
         ArrayProperty historyProperty = xmpMediaManagementSchema.getHistoryProperty();
@@ -430,8 +468,9 @@ class DomXmpParserTest
         assertEquals("adobe:docid:photoshop:11d3ec5a-c131-11d8-9274-ec65c7d7e0c6", ((TextType) ancestors.get(0)).getStringValue());
         assertEquals("adobe:docid:photoshop:aadc7027-309c-11d8-9596-9cf45d2f630b", ((TextType) ancestors.get(1)).getStringValue());
         assertEquals("adobe:docid:photoshop:c7961c59-6e0f-11d8-87b7-d67539df12d8", ((TextType) ancestors.get(2)).getStringValue());
-        // xmpMediaManagementSchema.getDerivedFromProperty() doesn't work.
-        // However the PDFLib XMP validator considers this file to be invalid, so lets not bother more
+        ResourceRefType derivedFrom = xmpMediaManagementSchema.getDerivedFromProperty();
+        assertEquals("xmp.iid:21F0677BA22168118A6D9A879C818256", derivedFrom.getInstanceID());
+        assertEquals("xmp.did:01801174072068118A6D9A879C818256", derivedFrom.getDocumentID());
     }
 
     /**
@@ -1766,5 +1805,91 @@ class DomXmpParserTest
                 XmpParsingException.class,
                 () -> xmpParser.parse(s.getBytes(StandardCharsets.UTF_8)));
         assertEquals("Expected xpacket 'end' attribute with value 'r' or 'w'", ex.getMessage());
+    }
+
+    @Test
+    void testStructureWithOwnDefaultNS() throws XmpParsingException
+    {
+        // XMP by Claude Sonnet 5.6
+        String s =
+            "<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n" +
+            "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"\n" +
+            "         xmlns:stRef=\"http://ns.adobe.com/xap/1.0/sType/ResourceRef#\">\n" +
+            "  <rdf:Description rdf:about=\"\">\n" +
+            "    <DerivedFrom xmlns=\"http://ns.adobe.com/xap/1.0/mm/\" rdf:parseType=\"Resource\">\n" +
+            "      <stRef:instanceID>1</stRef:instanceID>\n" +
+            "    </DerivedFrom>\n" +
+            "  </rdf:Description>\n" +
+            "</rdf:RDF>\n" +
+            "<?xpacket end=\"w\"?>";
+        final DomXmpParser xmpParser = new DomXmpParser();
+        XMPMetadata xmp = xmpParser.parse(s.getBytes(StandardCharsets.UTF_8));
+        XMPMediaManagementSchema xmpMediaManagementSchema = xmp.getXMPMediaManagementSchema();
+        assertEquals("1", xmpMediaManagementSchema.getDerivedFromProperty().getInstanceID());
+    }
+
+    @Test
+    void testPDFBox6447() throws XmpParsingException
+    {
+        String s =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+            "<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n" +
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n" +
+            " <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n" +
+            "  <rdf:Description rdf:about=\"\"\n" +
+            "    xmlns:xmpMM=\"http://ns.adobe.com/xap/1.0/mm/\"\n" +
+            "    xmlns:stVer=\"http://ns.adobe.com/xap/1.0/sType/Version#\"\n" +
+            "    xmlns:stEvt=\"http://ns.adobe.com/xap/1.0/sType/ResourceEvent#\"\n" +
+            "    xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n" +
+            "   <xmpMM:Versions>\n" +
+            "    <rdf:Seq>\n" +
+            "     <rdf:li rdf:parseType=\"Resource\">\n" +
+            "      <stVer:event rdf:parseType=\"Resource\">\n" +
+            "        <stEvt:action>saved</stEvt:action>\n" +
+            "        <dc:title>injected</dc:title>\n" + // wrong
+            "      </stVer:event>\n" +
+            "     </rdf:li>\n" +
+            "    </rdf:Seq>\n" +
+            "   </xmpMM:Versions>\n" +
+            "  </rdf:Description>\n" +
+            " </rdf:RDF>\n" +
+            "</x:xmpmeta>" +
+            "<?xpacket end=\"w\"?>";
+        final DomXmpParser xmpParser = new DomXmpParser();
+        XmpParsingException ex = assertThrows(
+                XmpParsingException.class,
+                () -> xmpParser.parse(s.getBytes(StandardCharsets.UTF_8)));
+        assertEquals("Property 'title' is not a structured type", ex.getMessage());
+        DomXmpParser xmpParser2 = new DomXmpParser();
+        xmpParser2.setStrictParsing(false);
+        XMPMetadata xmp = xmpParser2.parse(s.getBytes(StandardCharsets.UTF_8));
+        ArrayProperty ap = xmp.getXMPMediaManagementSchema().getVersionsProperty();
+        VersionType vt = (VersionType) ap.getAllProperties().iterator().next();
+        assertEquals("saved", vt.getEvent().getAction());
+        assertEquals("[title=TextType:injected]", vt.getEvent().getProperty("title").toString());
+    }
+
+    @Test
+    void testTextInsteadOfArrayInStructure() throws XmpParsingException
+    {
+        String s =
+            "<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n" +
+            "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"\n" +
+            "         xmlns:exif=\"http://ns.adobe.com/exif/1.0/\">\n" +
+            "  <rdf:Description rdf:about=\"\">\n" +
+            "    <exif:CFAPattern rdf:parseType=\"Resource\">\n" +
+            "      <exif:Values>1</exif:Values>\n" +
+            "    </exif:CFAPattern>\n" +
+            "  </rdf:Description>\n" +
+            "</rdf:RDF>\n" +
+            "<?xpacket end=\"w\"?>";
+        DomXmpParser xmpParser = new DomXmpParser();
+        XmpParsingException ex = assertThrows(XmpParsingException.class,
+                () -> xmpParser.parse(s.getBytes(StandardCharsets.UTF_8)));
+        assertEquals("Invalid array definition, expecting Seq and found Text [prefix=exif; name=Values]", ex.getMessage());
+        xmpParser.setStrictParsing(false);
+        XMPMetadata xmp = xmpParser.parse(s.getBytes(StandardCharsets.UTF_8));
+        CFAPatternType cfa = (CFAPatternType) xmp.getSchema(ExifSchema.class).getProperty(ExifSchema.CFA_PATTERN);
+        assertEquals("[Values=TextType:1]", cfa.getProperty(CFAPatternType.VALUES).toString());
     }
 }

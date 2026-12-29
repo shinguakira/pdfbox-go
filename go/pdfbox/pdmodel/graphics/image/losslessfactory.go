@@ -2,6 +2,7 @@ package image
 
 import (
 	"bytes"
+	"fmt"
 	goimage "image"
 	goimagecolor "image/color"
 
@@ -166,7 +167,13 @@ func straight(c goimagecolor.Color) (r, g, b, a uint32) {
 	case goimagecolor.NRGBA64:
 		return uint32(n.R), uint32(n.G), uint32(n.B), uint32(n.A)
 	}
-	n := goimagecolor.NRGBA64Model.Convert(c).(goimagecolor.NRGBA64)
+	// Java reads getRGB, an int, so no cast stands behind this; the model always
+	// answers an NRGBA64.
+	converted := goimagecolor.NRGBA64Model.Convert(c)
+	n, isNRGBA64 := converted.(goimagecolor.NRGBA64)
+	if !isNRGBA64 {
+		panic(fmt.Sprintf("image: NRGBA64Model converted a colour to a %T, not an NRGBA64", converted))
+	}
 	return uint32(n.R), uint32(n.G), uint32(n.B), uint32(n.A)
 }
 
@@ -362,7 +369,14 @@ func (e *predictorEncoder) readRow(bounds goimage.Rectangle, rowNum int, transfe
 			// image/color.CMYK carries its four channels as fields and has no
 			// accessor for them; the model conversion is the way to ask any
 			// colour for them, and for an *image.CMYK it is the identity.
-			cmyk := goimagecolor.CMYKModel.Convert(at).(goimagecolor.CMYK)
+			//
+			// Java reads the raster's data elements, so no cast stands behind
+			// this; the model always answers a CMYK.
+			converted := goimagecolor.CMYKModel.Convert(at)
+			cmyk, isCMYK := converted.(goimagecolor.CMYK)
+			if !isCMYK {
+				panic(fmt.Sprintf("image: CMYKModel converted a colour to a %T, not a CMYK", converted))
+			}
 			transferRow[base] = cmyk.C
 			transferRow[base+1] = cmyk.M
 			transferRow[base+2] = cmyk.Y

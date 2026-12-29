@@ -174,7 +174,7 @@ func (e *PDFMarkedContentExtractor) ShowAnnotation(a annotation.PDAnnotation) er
 		return nil
 	}
 	savedStructParent := -1
-	e.currentStructParent = a.COSObject().(*cos.Dictionary).GetInt(cos.StructParent)
+	e.currentStructParent = a.AnnotationDictionary().GetInt(cos.StructParent)
 	defer func() { e.currentStructParent = savedStructParent }()
 	return e.ProcessAnnotation(a, appearance)
 }

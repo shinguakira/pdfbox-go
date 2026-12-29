@@ -135,8 +135,16 @@ public class XmpSerializer
                 {
                     localPrefix = simple.getPrefix();
                 }
-                
-                Element esimple = doc.createElement(localPrefix + ":" + simple.getPropertyName());
+                Element esimple;
+                if (localPrefix != null && !localPrefix.isEmpty())
+                {
+                    esimple = doc.createElement(localPrefix + ":" + simple.getPropertyName());
+                }
+                else
+                {
+                    // PDFBOX-6381: default namespace
+                    esimple = doc.createElementNS(simple.getNamespace(), simple.getPropertyName());
+                }
                 esimple.setTextContent(simple.getStringValue());
                 List<Attribute> attributes = simple.getAllAttributes();
                 for (Attribute attribute : attributes)
@@ -159,11 +167,7 @@ public class XmpSerializer
                     }
                 }
 
-                // PDFBOX-2378: add namespace declaration to the top
-                if (!field.getPrefix().isEmpty() && field.getNamespace() != null && !field.getNamespace().isEmpty())
-                {
-                    rdf.setAttributeNS(XMLConstants.XMLNS_ATTRIBUTE_NS_URI, "xmlns:" + field.getPrefix(), field.getNamespace());
-                }
+                declareNamespace(field);
 
                 parent.appendChild(esimple);
             }
@@ -171,7 +175,16 @@ public class XmpSerializer
             {
                 ArrayProperty array = (ArrayProperty) field;
                 // property
-                Element asimple = doc.createElement(array.getPrefix() + ":" + array.getPropertyName());
+                Element asimple;
+                if (array.getPrefix() != null && !array.getPrefix().isEmpty())
+                {
+                    asimple = doc.createElement(array.getPrefix() + ":" + array.getPropertyName());
+                }
+                else
+                {
+                    // PDFBOX-6381: default namespace
+                    asimple = doc.createElementNS(array.getNamespace(), array.getPropertyName());
+                }
                 parent.appendChild(asimple);
                 // attributes
                 fillElementWithAttributes(asimple, array);
@@ -186,28 +199,48 @@ public class XmpSerializer
             {
                 AbstractStructuredType structured = (AbstractStructuredType) field;
                 List<AbstractField> innerFields = structured.getAllProperties();
-                // property name attribute
-                Element listParent = parent;
-                if (wrapWithProperty)
+                // the property of a schema has the prefix of the schema, a field of a structure (no resourceNS) its own
+                String propertyPrefix = resourceNS;
+                if (wrapWithProperty && propertyPrefix == null)
                 {
-                    Element nstructured = doc
-                            .createElement(resourceNS + ":" + structured.getPropertyName());
-                    parent.appendChild(nstructured);
-                    listParent = nstructured;
+                    propertyPrefix = structured.getPrefix();
+                    declareNamespace(structured);
                 }
-
-                // element li
-                Element estructured = doc.createElement(XmpConstants.DEFAULT_RDF_PREFIX + ":" + XmpConstants.LIST_NAME);
-                listParent.appendChild(estructured);
+                Element estructured;
+                if (!wrapWithProperty)
+                {
+                    estructured = doc.createElement(XmpConstants.DEFAULT_RDF_PREFIX + ":" + XmpConstants.LIST_NAME);
+                }
+                else if (propertyPrefix != null && !propertyPrefix.isEmpty())
+                {
+                    estructured = doc.createElement(propertyPrefix + ":" + structured.getPropertyName());
+                }
+                else
+                {
+                    // PDFBOX-6381: default namespace
+                    estructured = doc.createElementNS(structured.getNamespace(), structured.getPropertyName());
+                }
+                parent.appendChild(estructured);
                 estructured.setAttribute("rdf:parseType", "Resource");
 
                 // all properties
-                serializeFields(doc, estructured, innerFields,resourceNS, null, true);
+                serializeFields(doc, estructured, innerFields, null, null, true);
             }
             // else doesn't happen:
             // AbstractField is only extended by AbstractSimpleProperty and AbstractComplexProperty
             // AbstractComplexProperty is only extended by AbstractStructuredType and ArrayProperty
             // And all these are handled here.
+        }
+    }
+
+    /**
+     * PDFBOX-2378: add the namespace declaration of the field to the top
+     */
+    private void declareNamespace(AbstractField field)
+    {
+        if (field.getPrefix() != null && !field.getPrefix().isEmpty() && field.getNamespace() != null && !field.getNamespace().isEmpty())
+        {
+            rdf.setAttributeNS(XMLConstants.XMLNS_ATTRIBUTE_NS_URI, "xmlns:" + field.getPrefix(), field.getNamespace());
         }
     }
 
@@ -250,16 +283,7 @@ public class XmpSerializer
                 
         for (Attribute attribute : attributes)
         {
-            boolean matchesField = false;
-            for (AbstractField field : fields)
-            {
-                if (attribute.getName().compareTo(field.getPropertyName()) == 0)
-                {
-                    matchesField = true;
-                    break;
-                }
-            }
-            if (!matchesField)
+            if (fields.stream().noneMatch(af -> attribute.getName().equals(af.getPropertyName())))
             {
                 toSerialize.add(attribute);
             }

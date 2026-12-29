@@ -72,7 +72,13 @@ func (s *pdDefaultAppearanceString) processAppearanceStringOperators(content []b
 			}
 			arguments = []cos.Base{}
 		} else {
-			arguments = append(arguments, token.(cos.Base))
+			// Java casts the token to COSBase without a check, so anything else
+			// throws ClassCastException; the panic is that.
+			base, isBase := token.(cos.Base)
+			if !isBase {
+				panic(fmt.Sprintf("form: %T is not a COSBase", token))
+			}
+			arguments = append(arguments, base)
 		}
 		token, err = parser.ParseNextToken()
 		if err != nil {

@@ -216,7 +216,7 @@ func (f *PDCIDFontType2) findFontOrSubstitute() (*ttf.TrueTypeFont, error) {
 		// Java casts the FontBoxFont to TrueTypeFont, which throws
 		// ClassCastException where the mapper handed back another kind.
 		if trueType := mapping.TrueTypeFont(); trueType != nil {
-			ttfFont = trueType.(*ttf.TrueTypeFont)
+			ttfFont = castFont[*ttf.TrueTypeFont](trueType)
 		}
 		if ttfFont == nil {
 			// shouldn't happen?!

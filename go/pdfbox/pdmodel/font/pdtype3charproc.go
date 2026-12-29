@@ -84,20 +84,25 @@ func (c *PDType3CharProc) GlyphBBox() (*common.PDRectangle, error) {
 	for token != nil {
 		if op, ok := token.(*operator.Operator); ok {
 			if op.Name() == "d1" && len(arguments) == 6 {
+				var numbers [6]cos.Number
 				for i := 0; i < 6; i++ {
-					if _, ok := arguments[i].(cos.Number); !ok {
+					number, ok := arguments[i].(cos.Number)
+					if !ok {
 						return nil, nil
 					}
+					numbers[i] = number
 				}
-				x := arguments[2].(cos.Number).FloatValue()
-				y := arguments[3].(cos.Number).FloatValue()
+				// Java casts four of them again here, which cannot fail after the
+				// loop above, so the checked values stand in for the casts.
+				x := numbers[2].FloatValue()
+				y := numbers[3].FloatValue()
 				return common.NewPDRectangleOf(x, y,
-					arguments[4].(cos.Number).FloatValue()-x,
-					arguments[5].(cos.Number).FloatValue()-y), nil
+					numbers[4].FloatValue()-x,
+					numbers[5].FloatValue()-y), nil
 			}
 			return nil, nil
 		}
-		arguments = append(arguments, token.(cos.Base))
+		arguments = append(arguments, operandOf(token))
 		token, err = parser.ParseNextToken()
 		if err != nil {
 			return nil, err
@@ -126,13 +131,24 @@ func (c *PDType3CharProc) Width() (float32, error) {
 		if op, ok := token.(*operator.Operator); ok {
 			return parseWidth(op, arguments)
 		}
-		arguments = append(arguments, token.(cos.Base))
+		arguments = append(arguments, operandOf(token))
 		token, err = parser.ParseNextToken()
 		if err != nil {
 			return 0, err
 		}
 	}
 	return 0, fmt.Errorf("font: Unexpected end of stream")
+}
+
+// operandOf is the cast Java writes on a token that is not an operator:
+// (COSBase) token. It throws ClassCastException for anything else, which is
+// unchecked, so the panic is that; it names the type it was handed.
+func operandOf(token any) cos.Base {
+	operand, isOperand := token.(cos.Base)
+	if !isOperand {
+		panic(fmt.Sprintf("font: %T is not a COS object", token))
+	}
+	return operand
 }
 
 // parseWidth reads the width out of the operator that opens the glyph.

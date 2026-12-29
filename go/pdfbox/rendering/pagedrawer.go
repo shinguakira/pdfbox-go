@@ -257,6 +257,9 @@ func clampColor(c float32) float32 {
 // Port of the protected getPaint(PDColor).
 func (d *PageDrawer) Paint(c *color.PDColor) (Paint, error) {
 	colorSpace := c.ColorSpace()
+	// Java casts (PDPattern) colorSpace after testing instanceof PDPattern, so the
+	// tested value stands in for the cast.
+	patternSpace, isPattern := colorSpace.(*pattern.PDPattern)
 	switch {
 	case colorSpace == nil: // PDFBOX-5782
 		slog.Error("rendering: colorSpace is null, will be rendered as transparency")
@@ -267,7 +270,7 @@ func (d *PageDrawer) Paint(c *color.PDColor) (Paint, error) {
 		// TODO better solution needs to be found for all occurences where toRGB is called
 		return transparentPaint, nil
 
-	case !isPatternSpace(colorSpace):
+	case !isPattern:
 		rgb, err := colorSpace.ToRGB(c.Components())
 		if err != nil {
 			return nil, err
@@ -280,7 +283,6 @@ func (d *PageDrawer) Paint(c *color.PDColor) (Paint, error) {
 		}, nil
 	}
 
-	patternSpace := colorSpace.(*pattern.PDPattern)
 	found, err := patternSpace.Pattern(c)
 	if err != nil {
 		return nil, err
@@ -762,10 +764,13 @@ func (d *PageDrawer) FillPath(windingRule int) error {
 // It is done here and not in the shading's raster, because the shading may have
 // been rotated.
 func (d *PageDrawer) intersectShadingBBox(c *color.PDColor, area *geom.Area) error {
-	if !isPatternSpace(c.ColorSpace()) {
+	// Java casts ((PDPattern) colorSpace) after testing instanceof PDPattern, so
+	// the tested value stands in for the cast.
+	patternSpace, isPattern := c.ColorSpace().(*pattern.PDPattern)
+	if !isPattern {
 		return nil
 	}
-	pat, err := c.ColorSpace().(*pattern.PDPattern).Pattern(c)
+	pat, err := patternSpace.Pattern(c)
 	if err != nil {
 		return err
 	}

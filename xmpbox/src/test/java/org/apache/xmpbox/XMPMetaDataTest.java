@@ -21,11 +21,9 @@
 
 package org.apache.xmpbox;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -38,6 +36,9 @@ import org.apache.xmpbox.schema.XMPSchema;
 import org.apache.xmpbox.xml.DomXmpParser;
 import org.apache.xmpbox.xml.XmpParsingException;
 import org.apache.xmpbox.xml.XmpSerializationException;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -53,7 +54,7 @@ class XMPMetaDataTest
     {
         XMPMetadata metadata = XMPMetadata.createXMPMetadata();
         String tmpNsURI = "http://www.test.org/schem/";
-        XMPSchema tmp = new XMPSchema(metadata, tmpNsURI, "test");
+        XMPSchema tmp = metadata.createAndAddDefaultSchema( "test", tmpNsURI);
         tmp.addQualifiedBagValue("BagContainer", "Value1");
         tmp.addQualifiedBagValue("BagContainer", "Value2");
         tmp.addQualifiedBagValue("BagContainer", "Value3");
@@ -69,17 +70,28 @@ class XMPMetaDataTest
         tmp2.addUnqualifiedSequenceValue("SeqSpContainer", "ValueSpace2");
         tmp2.addUnqualifiedSequenceValue("SeqSpContainer", "ValueSpace3");
 
-        metadata.addSchema(tmp);
-
         metadata.addSchema(tmp2);
 
         // Check schema getting
         assertEquals(tmp, metadata.getSchema(tmpNsURI));
+        assertNull(metadata.getSchema("wrongprefix", tmpNsURI));
         assertNull(metadata.getSchema("THIS URI NOT EXISTS !"));
 
         List<XMPSchema> vals = metadata.getAllSchemas();
         assertTrue(vals.contains(tmp));
         assertTrue(vals.contains(tmp2));
+
+        // check schema removal
+        metadata.removeSchema(tmp2);
+        vals = metadata.getAllSchemas();
+        assertFalse(vals.contains(tmp2));
+        assertTrue(vals.contains(tmp));
+        assertEquals(1, metadata.getAllSchemas().size());
+        metadata.clearSchemas();
+        vals = metadata.getAllSchemas();
+        assertFalse(vals.contains(tmp));
+        assertFalse(vals.contains(tmp2));
+        assertEquals(0, vals.size());
     }
 
     @Test

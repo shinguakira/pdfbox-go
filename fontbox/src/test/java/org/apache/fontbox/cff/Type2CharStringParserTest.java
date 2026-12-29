@@ -155,6 +155,35 @@ class Type2CharStringParserTest
                 () -> parser.parse(callTwice, new byte[0][], localSubrIndex));
     }
 
+    @Test
+    void testPDFBox6415()
+    {
+        assertThrows(IOException.class,
+                () -> new Type2CharStringParser("invalid-subr-test-font").parse(
+                new byte[] { (byte) 251, 0, 10 },
+                new byte[0][],
+                new byte[][] { { 11 } }));
+        assertThrows(IOException.class,
+                () -> new Type2CharStringParser("invalid-subr-test-font").parse(
+                new byte[] { 33, 10 },
+                new byte[0][],
+                new byte[][] { { 11 } }));
+
+        // these two by Claude Sonnet 5.6
+        // callsubr without any operand
+        assertThrows(IOException.class,
+                () -> new Type2CharStringParser("invalid-subr-test-font").parse(
+                new byte[] { 10 },
+                new byte[0][],
+                new byte[][] { { 11 } }));
+        // callsubr following a command (endchar) instead of a number
+        assertThrows(IOException.class,
+                () -> new Type2CharStringParser("invalid-subr-test-font").parse(
+                new byte[] { 14, 10 },
+                new byte[0][],
+                new byte[][] { { 11 } }));
+    }
+
     /**
      * Creates subroutines where each one calls the next one and the last one contains the path.
      */
