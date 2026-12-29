@@ -47,13 +47,13 @@ Where each one stands on both sides, as `fixed`, `partial` or `not`. Entry 51 al
 | 49 | fixed `b4fa2456d` PDFBOX-6321 | fixed `fc1dd054a` | `PageDrawer.drawTilingPattern` restores nothing when the pattern stream fails |
 | 50 | fixed `4575810bc` PDFBOX-6321 | fixed `e9d935eb2` | `PageDrawer.showAnnotation` leaves the page rotated when an annotation fails |
 | 51 | closed | closed | [`PDColorSpace.create` drops the resources when it builds a pattern's underlying colour space](#51-pdcolorspacecreate-drops-the-resources-when-it-builds-a-patterns-underlying-colour-space) |
-| 52 | fixed `e6071ae77` PDFBOX-6321 | not | [`XMPSchema.reorganizeAltOrder` dereferences a missing `xml:lang`](#52-xmpschemareorganizealtorder-dereferences-a-missing-xmllang) |
+| 52 | fixed `e6071ae77` PDFBOX-6321 | fixed `e8a5b77de` | [`XMPSchema.reorganizeAltOrder` dereferences a missing `xml:lang`](#52-xmpschemareorganizealtorder-dereferences-a-missing-xmllang) |
 | 53 | fixed `672b3701d` PDFBOX-6378 | fixed `871e3f1a1` | `XMPSchema.merge` stops at the first value both schemas already have |
 | 54 | fixed `509ca9e05` PDFBOX-6321 | fixed `e140bf495` | `TiffSchema.setArtist` stores a type its own getter cannot see |
 | 55 | fixed `de96a618a` PDFBOX-6321 | fixed `456752d4a` | `XMPMediaManagementSchema.addVersions` writes the wrong kind of array |
 | 57 | fixed `6609e9856` PDFBOX-6321 | not | [`DomXmpParser.parseDescriptionInner` reaches through a null type](#57-domxmpparserparsedescriptioninner-reaches-through-a-null-type) |
 | 58 | fixed `0b491ff3b` PDFBOX-6379 | not | [`XMPMetadata.createAndAddPDFAExtensionSchemaWithNS` ignores its argument](#58-xmpmetadatacreateandaddpdfaextensionschemawithns-ignores-its-argument) |
-| 59 | fixed `47de90fee` PDFBOX-6381 | not | [`XmpSerializer` cannot write a property whose element had no prefix](#59-xmpserializer-cannot-write-a-property-whose-element-had-no-prefix) |
+| 59 | fixed `47de90fee` PDFBOX-6381 | fixed `e8a5b77de` | [`XmpSerializer` cannot write a property whose element had no prefix](#59-xmpserializer-cannot-write-a-property-whose-element-had-no-prefix) |
 | 60 | fixed `0a63aa006` PDFBOX-6321 | not | [`XMPSchema.removeUnqualifiedSequenceDateValue` dereferences an empty date](#60-xmpschemaremoveunqualifiedsequencedatevalue-dereferences-an-empty-date) |
 | 61 | fixed `9663fc153` PDFBOX-6321 | fixed `1218696b0` `a15df80e0` | `XMPSchema.getUnqualifiedSequenceDateValueList` puts nulls in the list |
 | 62 | fixed `61b340846` PDFBOX-6371 | fixed `21e0b2ef7` | `ScratchFile.markPagesAsFree` walks to `count` rather than `off + count` |
@@ -65,7 +65,7 @@ Where each one stands on both sides, as `fixed`, `partial` or `not`. Entry 51 al
 | 68 | fixed `1f3087ce7` PDFBOX-6321 | fixed `2b0a0860b` | The default `available()` has no lower bound, and answers a negative count |
 | 69 | fixed `ffe276a18` PDFBOX-6389 | fixed `6d3d5f3bd` | A write at an exact chunk boundary lands on the first byte of the chunk |
 | 70 | not | not | [`SequenceRandomAccessRead` checks the list it was given, not the list it keeps](#70-sequencerandomaccessread-checks-the-list-it-was-given-not-the-list-it-keeps) |
-| 71 | fixed `f085c3c44` `ff6b558f5` PDFBOX-6321 | not | [`SequenceRandomAccessRead.close` leaks every source after the first failure](#71-sequencerandomaccessreadclose-leaks-every-source-after-the-first-failure) |
+| 71 | fixed `f085c3c44` `ff6b558f5` PDFBOX-6321 | fixed `e8a5b77de` | [`SequenceRandomAccessRead.close` leaks every source after the first failure](#71-sequencerandomaccessreadclose-leaks-every-source-after-the-first-failure) |
 | 72 | fixed `efa454ee0` PDFBOX-6372 | fixed `4e7f0d705` | `ScratchFile.close` walks the buffer list without the lock the list has |
 | 73 | fixed `fd54bdb30` PDFBOX-6321 | not | [`RandomAccessReadMemoryMappedFile` leaks its channel on a file it refuses](#73-randomaccessreadmemorymappedfile-leaks-its-channel-on-a-file-it-refuses) |
 | 74 | fixed `96763c138` PDFBOX-6321 | fixed `863322826` `d1c78c469` `10aca79ac` | `TrueTypeEmbedder.getTag` indexes its alphabet with a negative remainder |
@@ -81,10 +81,10 @@ Where each one stands on both sides, as `fixed`, `partial` or `not`. Entry 51 al
 | 86 | fixed `2900f597d` PDFBOX-6393 | fixed `0c1ddabf3` `3ac27e167` | `TilingPaintFactory`'s cache cannot hit for an uncoloured pattern, and would throw if it did |
 | 89 | fixed `497956604` PDFBOX-6321 | not | [`PublicKeySecurityHandler` copies a 256-bit key out of a 160-bit digest for an encryption version it does not implement](#89-publickeysecurityhandler-copies-a-256-bit-key-out-of-a-160-bit-digest-for-an-encryption-version-it-does-not-implement) |
 | 90 | fixed `f4a6e1163` PDFBOX-6321 | fixed `9fa1c2fa4` `bcae8af3e` | [`PDStream.getFilters` hands back an unresolved reference as a `COSName`](#90-pdstreamgetfilters-hands-back-an-unresolved-reference-as-a-cosname) |
-| 91 | fixed `1145ceb70` PDFBOX-6321 | not | [A type 4 function with too few outputs takes the whole page down, not the shading](#91-a-type-4-function-with-too-few-outputs-takes-the-whole-page-down-not-the-shading) |
+| 91 | fixed `1145ceb70` PDFBOX-6321 | fixed `e8a5b77de` | [A type 4 function with too few outputs takes the whole page down, not the shading](#91-a-type-4-function-with-too-few-outputs-takes-the-whole-page-down-not-the-shading) |
 | 92 | fixed `47d20cb71` PDFBOX-6331 | fixed `f99e5f982` | Type 4 `roll` pops past the bottom of the stack when `\|j\|` exceeds `n` |
 | 93 | fixed `47d20cb71` `78b2bdb16` PDFBOX-6331 | fixed `807fe8863` `34e57022e` | [Type 4 comparisons compare two integers as `float`](#93-type-4-comparisons-compare-two-integers-as-float) |
-| 94 | fixed `eddffeada` PDFBOX-6321 | not | [`XMPSchema.setUnqualifiedLanguagePropertyValue` dereferences a missing `xml:lang`](#94-xmpschemasetunqualifiedlanguagepropertyvalue-dereferences-a-missing-xmllang) |
+| 94 | fixed `eddffeada` PDFBOX-6321 | fixed `e8a5b77de` | [`XMPSchema.setUnqualifiedLanguagePropertyValue` dereferences a missing `xml:lang`](#94-xmpschemasetunqualifiedlanguagepropertyvalue-dereferences-a-missing-xmllang) |
 
 ## How to add an entry
 
