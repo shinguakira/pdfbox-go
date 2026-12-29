@@ -25,11 +25,13 @@ var _ RandomAccessRead = (*SequenceRead)(nil)
 // dropped. It fails if the list is empty or if a source cannot report its
 // length; the Java constructor throws IllegalArgumentException in both cases.
 //
-// Java checks isEmpty() before it filters, so a list that is not empty but
+// Java tests the list it was given for emptiness, not the list the filter
+// leaves -- before the filter until PDFBOX-6321 (eae91d0e9), after it since,
+// and the filter does not change that list -- so a list that is not empty but
 // holds only zero-length sources passes the check and then indexes an empty
-// list -- IndexOutOfBoundsException, not the IllegalArgumentException the
-// constructor plainly means. The port checks after filtering as well, so that
-// case answers "empty list". See migration/JAVA-BUGS.md entry 70.
+// list: IndexOutOfBoundsException, not the IllegalArgumentException the
+// constructor plainly means. The port checks the sources left after filtering,
+// so that case answers "empty list". See migration/JAVA-BUGS.md entry 70.
 func NewSequenceRead(readers []RandomAccessRead) (*SequenceRead, error) {
 	if len(readers) == 0 {
 		return nil, errors.New("pdfio: missing input parameter")

@@ -64,7 +64,7 @@ Where each one stands on both sides, as `fixed`, `partial` or `not`. Entry 51 al
 | 67 | fixed `486f6bb85` PDFBOX-6321 | fixed `28fb68e44` `8a16257cb` | `RandomAccessReadView.rewind` checks nothing, and reads outside the view |
 | 68 | fixed `1f3087ce7` PDFBOX-6321 | fixed `2b0a0860b` | The default `available()` has no lower bound, and answers a negative count |
 | 69 | fixed `ffe276a18` PDFBOX-6389 | fixed `6d3d5f3bd` | A write at an exact chunk boundary lands on the first byte of the chunk |
-| 70 | not | not | [`SequenceRandomAccessRead` checks its list is not empty before emptying it](#70-sequencerandomaccessread-checks-its-list-is-not-empty-before-emptying-it) |
+| 70 | not | not | [`SequenceRandomAccessRead` checks the list it was given, not the list it keeps](#70-sequencerandomaccessread-checks-the-list-it-was-given-not-the-list-it-keeps) |
 | 71 | fixed `f085c3c44` PDFBOX-6321 | not | [`SequenceRandomAccessRead.close` leaks every source after the first failure](#71-sequencerandomaccessreadclose-leaks-every-source-after-the-first-failure) |
 | 72 | fixed `efa454ee0` PDFBOX-6372 | fixed `4e7f0d705` | `ScratchFile.close` walks the buffer list without the lock the list has |
 | 73 | fixed `fd54bdb30` PDFBOX-6321 | not | [`RandomAccessReadMemoryMappedFile` leaks its channel on a file it refuses](#73-randomaccessreadmemorymappedfile-leaks-its-channel-on-a-file-it-refuses) |
@@ -83,8 +83,8 @@ Where each one stands on both sides, as `fixed`, `partial` or `not`. Entry 51 al
 | 90 | fixed `f4a6e1163` PDFBOX-6321 | fixed `9fa1c2fa4` `bcae8af3e` | [`PDStream.getFilters` hands back an unresolved reference as a `COSName`](#90-pdstreamgetfilters-hands-back-an-unresolved-reference-as-a-cosname) |
 | 91 | not | not | [A type 4 function with too few outputs takes the whole page down, not the shading](#91-a-type-4-function-with-too-few-outputs-takes-the-whole-page-down-not-the-shading) |
 | 92 | fixed `47d20cb71` PDFBOX-6331 | fixed `f99e5f982` | Type 4 `roll` pops past the bottom of the stack when `\|j\|` exceeds `n` |
-| 93 | partial `47d20cb71` PDFBOX-6331 | partial `807fe8863` | [Type 4 comparisons compare two integers as `float`](#93-type-4-comparisons-compare-two-integers-as-float) |
-| 94 | not | not | [`XMPSchema.setUnqualifiedLanguagePropertyValue` dereferences a missing `xml:lang`](#94-xmpschemasetunqualifiedlanguagepropertyvalue-dereferences-a-missing-xmllang) |
+| 93 | fixed `47d20cb71` `78b2bdb16` PDFBOX-6331 | fixed `807fe8863` `34e57022e` | [Type 4 comparisons compare two integers as `float`](#93-type-4-comparisons-compare-two-integers-as-float) |
+| 94 | fixed `eddffeada` PDFBOX-6321 | not | [`XMPSchema.setUnqualifiedLanguagePropertyValue` dereferences a missing `xml:lang`](#94-xmpschemasetunqualifiedlanguagepropertyvalue-dereferences-a-missing-xmllang) |
 
 ## How to add an entry
 
@@ -609,28 +609,30 @@ The private copy constructor it calls begins `mappedByteBuffer = parent.mappedBy
 
 ---
 
-## 70. `SequenceRandomAccessRead` checks its list is not empty before emptying it
+## 70. `SequenceRandomAccessRead` checks the list it was given, not the list it keeps
 
 **Where** `io/src/main/java/org/apache/pdfbox/io/SequenceRandomAccessRead.java`, the constructor
 
 ```java
+readerList = randomAccessReadList.stream()
+        .filter(r -> { ... return r.length() > 0; ... })
+        .collect(Collectors.toList());
 if (randomAccessReadList.isEmpty())
 {
     throw new IllegalArgumentException("Empty list");
 }
-readerList = randomAccessReadList.stream()
-        .filter(r -> { ... return r.length() > 0; ... })
-        .collect(Collectors.toList());
 currentRandomAccessRead = readerList.get(currentIndex);
 ```
 
-The check is made against the argument and the filter is applied afterwards, so a list that is not empty but holds only zero-length sources passes the check and then indexes an empty list.
+The filter builds a new list and leaves the argument as it was, so the check says whether the caller passed nothing, not whether anything is left to read. A list that is not empty but holds only zero-length sources passes it, and `readerList.get(currentIndex)` then indexes an empty list.
 
-**What it does** the caller gets `IndexOutOfBoundsException` — unchecked, and about an index — instead of the `IllegalArgumentException("Empty list")` the constructor plainly means to raise. A list of empty sources is a perfectly ordinary thing to assemble from a document with empty content streams.
+**What it does** the caller gets `IndexOutOfBoundsException` — unchecked, and about an index — instead of the `IllegalArgumentException("Empty list")` the constructor plainly means to raise. Measured on the constructor in this tree: `null` and `[]` answer `IllegalArgumentException` (`Missing input parameter`, `Empty list`), `[ empty ]` and `[ empty, empty ]` answer `IndexOutOfBoundsException: Index 0 out of bounds for length 0`, and `[ empty, "ab" ]` and `[ "ab" ]` are built. A document does not get there: `PDPage.getContentsForRandomAccess`, the only caller in the library, adds a one-byte `\n` buffer after every content stream it opens, so the list it passes is never all empty — a `/Contents` array of three empty streams opens with length 3. It takes a program that calls the constructor itself with zero-length sources.
 
-**What correct would be** checking `readerList` after the filter, which is the list the constructor actually goes on to use.
+**What correct would be** testing `readerList`, which is the list the constructor actually goes on to use. Measured on a copy with `if (readerList.isEmpty())` on that line: `[ empty ]` and `[ empty, empty ]` answer `IllegalArgumentException: Empty list`, and the other four inputs answer as before.
 
-**In the Go** not carried: `go/pdfio/sequenceread.go`, `NewSequenceRead`, checks after filtering as well and answers "empty list". An index panic for an input the constructor already has an error for was the worse of the two. Said where it is.
+**In the Go** not carried: `go/pdfio/sequenceread.go`, `NewSequenceRead`, checks the sources left after filtering and answers "empty list" when there are none. An index panic for an input the constructor already has an error for was the worse of the two. Said where it is.
+
+**Upstream** not fixed. `eae91d0e9` (PDFBOX-6321, 2026-12-05) moved the check from before the filter to after it and left it testing `randomAccessReadList`. The filter does not change that list, so the check answers the same in either place, and the constructor answers every input as it did before the move: measured on the constructor from before it and on the one in this tree, the six inputs above give the same six answers. `f085c3c44` and `88e192e1c`, the two commits to the file since, did not touch the constructor.
 
 ---
 
@@ -937,21 +939,21 @@ Nothing on that stack catches it. `eval` declares `throws IOException` and every
 
 **What it does** it is the difference between a page with a hole in it and no page. The document is a crash regression PDFium keeps because it once broke PDFium, so the file is malformed on purpose; what a library does with it is a choice, and PDFBox's is to lose everything on the page.
 
-**What correct would be** an `IOException`, which is what the method already says it throws and what every caller on that stack is written for. PDFBox's own convention for malformed content is one level up and explicit: `PDFStreamEngine.operatorException` swallows `MissingResourceException`, `MissingOperandException` and `MissingImageReaderException` so that one bad operator does not end a page. A function that cannot be evaluated is the same kind of defect in the same kind of document, and a shading that cannot paint should leave its pixels alone.
+**What correct would be** an `IOException`, which is what the method already says it throws and what every caller on that stack is written for. PDFBox's own convention for malformed content is one level up and explicit: `PDFStreamEngine.operatorException` swallows `MissingResourceException`, `MissingOperandException` and `MissingImageReaderException` so that one bad operator does not end a page. A function that cannot be evaluated is the same kind of defect in the same kind of document, and a shading that cannot paint should leave its pixels alone. Measured on a copy of the Java in this tree with `throw new IOException(` at that throw: `PDFRenderer.renderImage(0, 1)` on `bug_440028542.pdf` returns the 200x200 image, and `Type6ShadingPaint` logs "An error occurred while painting" with that exception.
 
-**In the Go** kept. `go/pdfbox/pdmodel/common/function/pdfunctiontype4.go`, `Eval`, panics with the Java's message and a comment saying the Java throws `IllegalStateException`, which is unchecked -- faithful to the line. `update/sync-original-update`. The panic for too few output values stays where it is, because the Java's `IllegalStateException` stays unchecked and the Java is the specification. What that branch did change is the two failures beside it: `Eval` recovers the panics wrapping `type4.ErrEmptyStack` and `type4.ErrWrongType` and returns them as errors, which is PDFBOX-6320. So a program that runs out of operands, or adds a boolean, now loses its shading where it used to take the page, and a program that leaves too few values still takes the page — the defect this entry is about. Tested by `TestEvalWithTooFewOutputValuesStillPanics` in `go/pdfbox/pdmodel/common/function/pdfbox6320_test.go`, beside the two tests that pin the new errors.
+**In the Go** kept. `go/pdfbox/pdmodel/common/function/pdfunctiontype4.go`, `Eval`, panics with the Java's message and a comment saying the Java throws `IllegalStateException`, which is unchecked -- faithful to the line. `update/sync-original-update`. The panic for too few output values stays where it is, because the Java's `IllegalStateException` stays unchecked and the Java is the specification. What that branch did change is the two failures beside it: `Eval` recovers the panics wrapping `type4.ErrEmptyStack` and `type4.ErrWrongType` and returns them as errors, which is PDFBOX-6320. So a program that runs out of operands, or adds a boolean, now loses its shading where it used to take the page, and a program that leaves too few values still takes the page — the defect this entry is about. The limits of PDFBOX-6362 raise `type4.ErrIllegalState`, which `Eval` returns as an error as well. Tested by `TestEvalWithTooFewOutputValuesStillPanics` in `go/pdfbox/pdmodel/common/function/pdfbox6320_test.go`, beside the two tests that pin the new errors.
 
 It is **not reached on that document**, though, and the reason is a second difference rather than this one: the file's `/Decode` gives the shading's parameter a range of plus and minus `FLT_MAX`, and the port's mesh paints no pixel at all for it, so the function is never asked and the page comes out white where PDFBox's is lost. Evaluating the function directly, on the same document, raises the same error on both sides -- measured with a scratch harness over object `6 0`. So what is untested is the carry: no document is yet known whose mesh the port paints *and* whose function is short, which is what it would take to see the port take a page down the way the Java does.
 
-**Upstream** not fixed. PDFBOX-6320 (`7611f9329`, 2026-11-19), in the sync of 2026-11-21, wrapped `instructions.execute(context)` in a catch for `EmptyStackException` and `ClassCastException` and rethrows them as `IOException` — the answer this entry asks for, two statements above the throw it is about. The `IllegalStateException` for too few output values is untouched and still unchecked, so the page is still lost. The Go is now behind on the two upstream did catch: `Eval` calls `Execute` with no `recover`, and the stack panics with `type4: pop from an empty stack` and `type4: the value is not a number`. Both are Go-side work — [`tasks/update-sync-original-update.md`](tasks/update-sync-original-update.md).
+**Upstream** not fixed. PDFBOX-6320 (`7611f9329`, 2026-11-19), in the sync of 2026-11-21, wrapped `instructions.execute(context)` in a catch for `EmptyStackException` and `ClassCastException` and rethrows them as `IOException` — the answer this entry asks for, two statements above the throw it is about. PDFBOX-6362 (`803b88270`, 2026-12-03) added `IllegalStateException` to that catch, for the limits it put on the stack, the executed instructions and the nesting inside `execute`. The throw this entry is about is below the `try` block (`PDFunctionType4.java:89`), so the catch does not reach it: the `IllegalStateException` for too few output values is untouched and still unchecked, and the page is still lost. Measured on the Java in this tree: `{ dup }` against a `/Range` of three raises `IllegalStateException` out of `eval`, where an empty stack, a wrong operand type and a stack over 1000 entries all come out as `IOException`; and `PDFRenderer.renderImage(0, 1)` on `bug_440028542.pdf` throws it from `Type6ShadingPaint.createContext`, on the stack above. The Go follows both commits and leaves the same throw alone: `Eval` returns the three failures as errors, and the panic for too few output values stays.
 
 ---
 
 ## 93. Type 4 comparisons compare two integers as `float`
 
-**In the Go** partly fixed. `go/pdfbox/pdmodel/common/function/type4/relationaloperators.go`: `eq`, `ne`, `ge`, `gt` and `le` compare as `float64`, and `lt` still narrows both operands to `float32`. Two integers that differ above 2^24 are not less than one another there, where `gt` can tell them apart. Said at `ltCompare`.
+**In the Go** fixed. `go/pdfbox/pdmodel/common/function/type4/relationaloperators.go`: `eq`, `ne`, `ge`, `gt`, `le` and `lt` all compare as `float64`. `807fe8863` moved the first five, following `47d20cb71`; `lt` stayed on `float32` until `34e57022e`, which follows `78b2bdb16`. Tested by `pdfbox6331compare_test.go` in that directory, which asks each of the six about 16777216 and 16777217.
 
-**Upstream** partly fixed. `47d20cb71` (PDFBOX-6331) moved `Ge`, `Gt` and `Le` onto `doubleValue()` and left `Lt` on `floatValue()`, so the Java in this tree still narrows that one arm.
+**Upstream** fixed, in two commits. `47d20cb71` (PDFBOX-6331) moved `Eq`, `Ge`, `Gt` and `Le` onto `doubleValue()` and left `Lt` on `floatValue()`; `78b2bdb16` moved `Lt` as well, its message saying it was forgotten in the first. The Java in this tree has both: `Eq`, `Ge`, `Gt`, `Le` and `Lt` all read `doubleValue()` (`RelationalOperators.java:53`, `90`, `102`, `114`, `126`). Measured on the six operators with 16777216 and 16777217 in both orders: the file from before `78b2bdb16` answers `lt` false for 16777216 against 16777217, which is wrong, and the file in this tree answers it true; every other answer is the same in both.
 
 ---
 
@@ -969,5 +971,5 @@ if (child.getAttribute(XmpConstants.LANG_NAME).getValue().equals(language))
 
 **In the Go** not carried: `languageOf` in `go/xmpbox/schema/xmpschema.go` answers the empty string for an absent qualifier. The same divergence entry 52 records.
 
-**Upstream** not fixed. Apache `e6071ae77`, PDFBOX-6321, guarded `reorganizeAltOrder` — entry 52 — and left this caller alone. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
+**Upstream** fixed. Apache `e6071ae77`, PDFBOX-6321, guarded `reorganizeAltOrder` — entry 52 — and left this caller alone. `eddffeada` (svn r1942335) then read the qualifier into a local and skipped an item that has none, at the line this entry quotes. Its git message says PDFBOX-6421; the revision is listed under PDFBOX-6321, in comment 18166578. It is newer than the Java in this tree, which ends at `88e192e1c` (2026-12-18) and still dereferences at `XMPSchema.java:1033`. Measured: `setTitle("fr", "Titre")` on an `rdf:Alt` whose only item has no `xml:lang` raises NullPointerException on the file in this tree, and adds the title on the same file with only that change applied. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
 

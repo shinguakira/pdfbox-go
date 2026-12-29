@@ -189,7 +189,7 @@ func numberAsFloat(value any) float32 {
 }
 
 // numberAsFloat64 is Java's Number.doubleValue. PDFBOX-6331 moved the eq, ge,
-// gt and le operators onto it: an int32 widens to float64 exactly, where
+// gt, le and lt operators onto it: an int32 widens to float64 exactly, where
 // float32 rounds every integer above 2^24.
 func numberAsFloat64(value any) float64 {
 	switch v := value.(type) {
