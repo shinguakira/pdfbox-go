@@ -18,6 +18,7 @@ package raster
 // TYPE_INT_ARGB for anything else.
 
 import (
+	"fmt"
 	goimage "image"
 	goimagecolor "image/color"
 	"math"
@@ -138,7 +139,13 @@ func sentRGB(src goimage.Image, x, y int) uint32 {
 		g := uint32(grayToSRGB[img.Pix[img.PixOffset(x, y)]])
 		return 0xFF000000 | g<<16 | g<<8 | g
 	}
-	c := goimagecolor.NRGBAModel.Convert(src.At(x, y)).(goimagecolor.NRGBA)
+	// The JDK asks the colour model for getRGB, so no cast stands behind this; the
+	// model always answers an NRGBA.
+	converted := goimagecolor.NRGBAModel.Convert(src.At(x, y))
+	c, isNRGBA := converted.(goimagecolor.NRGBA)
+	if !isNRGBA {
+		panic(fmt.Sprintf("raster: NRGBAModel converted a pixel to a %T, not an NRGBA", converted))
+	}
 	return uint32(c.A)<<24 | uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B)
 }
 

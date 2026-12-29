@@ -1,6 +1,8 @@
 package form
 
 import (
+	"fmt"
+
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/cos"
 )
 
@@ -84,12 +86,17 @@ func (f *PDVariableText) SetDefaultStyleString(defaultStyleString string) {
 
 // Q returns the /Q quadding of the field.
 //
-// Java casts the entry to COSNumber without a check; the port asserts the same
-// way.
+// Java casts the entry to COSNumber without a check, so an entry that is
+// anything else throws ClassCastException; the port panics with the type it
+// found.
 func (f *PDVariableText) Q() int {
 	retval := 0
 	if base := f.inheritableAttribute(cos.Q); base != nil {
-		retval = base.(cos.Number).IntValue()
+		number, isNumber := base.(cos.Number)
+		if !isNumber {
+			panic(fmt.Sprintf("form: /Q is a %T, not a number", base))
+		}
+		retval = number.IntValue()
 	}
 	return retval
 }

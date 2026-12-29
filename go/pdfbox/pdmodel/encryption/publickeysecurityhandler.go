@@ -106,7 +106,14 @@ func (h *PublicKeySecurityHandler) PrepareForDecryption(encryption *PDEncryption
 	recipientFieldsLength := 0
 	var extraInfo strings.Builder
 	for i := 0; i < array.Size(); i++ {
-		recipientFieldString := array.GetObject(i).(*cos.StringObj)
+		// Java casts the element to COSString without checking, so one of another
+		// type throws ClassCastException; the port panics, naming the type found.
+		recipientField := array.GetObject(i)
+		recipientFieldString, isString := recipientField.(*cos.StringObj)
+		if !isString {
+			panic(fmt.Sprintf("encryption: /Recipients element %d is a %T, not a string",
+				i, recipientField))
+		}
 		recipientBytes := recipientFieldString.Bytes()
 		data, err := newCMSEnvelopedData(recipientBytes)
 		if err != nil {

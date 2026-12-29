@@ -48,9 +48,15 @@ func (a *PDDeviceNAttributes) Colorants(resources ResourcesLike) (map[string]*PD
 		if err != nil {
 			return nil, err
 		}
-		// Java casts to PDSeparation without a check, so a colorant that is not
-		// one throws ClassCastException; the port panics for the same.
-		actuals[name.Name()] = space.(*PDSeparation)
+		// A colorant has to be a Separation; anything else panics, naming the
+		// type it found.
+		separation, isSeparation := space.(*PDSeparation)
+		if !isSeparation {
+			panic(fmt.Sprintf(
+				"color: the colorant %q of a DeviceN colour space is a %T, not a Separation",
+				name.Name(), space))
+		}
+		actuals[name.Name()] = separation
 	}
 	return actuals, nil
 }
@@ -143,9 +149,15 @@ func (p *PDDeviceNProcess) Components() []string {
 	}
 	components := make([]string, 0, cosComponents.Size())
 	for i := 0; i < cosComponents.Size(); i++ {
-		// Java casts to COSName without a check, so a component that is not a
-		// name throws ClassCastException; the port panics for the same.
-		components = append(components, cosComponents.Get(i).(*cos.Name).Name())
+		// Java writes ((COSName) name).getName(), whose cast throws
+		// ClassCastException for anything else; the panic is that.
+		component := cosComponents.Get(i)
+		name, isName := component.(*cos.Name)
+		if !isName {
+			panic(fmt.Sprintf("color: component %d of a DeviceN process is a %T, not a name",
+				i, component))
+		}
+		components = append(components, name.Name())
 	}
 	return components
 }

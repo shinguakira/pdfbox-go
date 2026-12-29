@@ -2,6 +2,7 @@ package util
 
 import (
 	"errors"
+	"fmt"
 	"math"
 
 	"github.com/shinguakira/pdfbox-go/go/awt/geom"
@@ -55,14 +56,29 @@ func NewMatrixOf(a, b, c, d, e, f float32) *Matrix {
 // array whose elements must all be numbers.
 func newMatrixFromCOSArray(array *cos.Array) *Matrix {
 	m := &Matrix{}
-	m.single[0] = array.GetObject(0).(cos.Number).FloatValue()
-	m.single[1] = array.GetObject(1).(cos.Number).FloatValue()
-	m.single[3] = array.GetObject(2).(cos.Number).FloatValue()
-	m.single[4] = array.GetObject(3).(cos.Number).FloatValue()
-	m.single[6] = array.GetObject(4).(cos.Number).FloatValue()
-	m.single[7] = array.GetObject(5).(cos.Number).FloatValue()
+	m.single[0] = numberAt(array, 0).FloatValue()
+	m.single[1] = numberAt(array, 1).FloatValue()
+	m.single[3] = numberAt(array, 2).FloatValue()
+	m.single[4] = numberAt(array, 3).FloatValue()
+	m.single[6] = numberAt(array, 4).FloatValue()
+	m.single[7] = numberAt(array, 5).FloatValue()
 	m.single[8] = 1
 	return m
+}
+
+// numberAt reads one element of the array as a number.
+//
+// Java writes ((COSNumber)array.getObject(i)).floatValue() in the constructor
+// this stands for, and the cast throws ClassCastException for anything else;
+// the panic is that. CreateMatrix has tested the six elements before it gets
+// here, so a document does not reach it.
+func numberAt(array *cos.Array, index int) cos.Number {
+	element := array.GetObject(index)
+	number, isNumeric := element.(cos.Number)
+	if !isNumeric {
+		panic(fmt.Sprintf("util: element %d of a matrix array is a %T, not a number", index, element))
+	}
+	return number
 }
 
 // NewMatrixFromAffineTransform creates a matrix with the same elements as the

@@ -60,7 +60,7 @@ func (m *COSDictionaryMap[V]) Get(key string) (V, bool) {
 // Java casts the value to COSObjectable and throws ClassCastException where it
 // is not one, so the port panics.
 func (m *COSDictionaryMap[V]) Put(key string, value V) (V, bool) {
-	object := any(value).(COSObjectable)
+	object := cosObjectableOf(value)
 	m.m.SetItem(cos.GetPDFName(key), object.COSObject())
 	previous, existed := m.actuals[key]
 	if !existed {

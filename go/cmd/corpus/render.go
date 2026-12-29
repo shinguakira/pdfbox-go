@@ -69,7 +69,13 @@ func renderPageRow(doc *pdmodel.PDDocument, index int) (row string) {
 				o := m.PixOffset(bounds.Min.X+x, bounds.Min.Y+y)
 				r, g, b = int(m.Pix[o]), int(m.Pix[o+1]), int(m.Pix[o+2])
 			default:
-				c := color.NRGBAModel.Convert(img.At(bounds.Min.X+x, bounds.Min.Y+y)).(color.NRGBA)
+				converted := color.NRGBAModel.Convert(img.At(bounds.Min.X+x, bounds.Min.Y+y))
+				c, isNRGBA := converted.(color.NRGBA)
+				if !isNRGBA {
+					// The Java oracle reads the row with getRGB, so no cast stands
+					// behind this; the model always answers an NRGBA.
+					panic(fmt.Sprintf("corpus: NRGBAModel converted a pixel to a %T, not an NRGBA", converted))
+				}
 				r, g, b = int(c.R), int(c.G), int(c.B)
 			}
 			rgb[x*3], rgb[x*3+1], rgb[x*3+2] = byte(r), byte(g), byte(b)

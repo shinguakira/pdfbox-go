@@ -1,6 +1,8 @@
 package annotation
 
 import (
+	"fmt"
+
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/cos"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/common"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/graphics"
@@ -57,12 +59,15 @@ func (e *PDAppearanceEntry) IsStream() bool {
 // AppearanceStream returns the single appearance stream.
 //
 // Java throws IllegalStateException where the entry is a sub-dictionary, which
-// is unchecked, so the port panics.
+// is unchecked, so the port panics. Java then casts the entry to COSStream,
+// which the isStream test just made certain of; the port takes the stream from
+// the test itself.
 func (e *PDAppearanceEntry) AppearanceStream() *PDAppearanceStream {
-	if !e.IsStream() {
+	stream, isStream := e.entry.(*cos.Stream)
+	if !isStream {
 		panic("This entry is not an appearance stream")
 	}
-	return NewPDAppearanceStreamOf(e.entry.(*cos.Stream))
+	return NewPDAppearanceStreamOf(stream)
 }
 
 // SubDictionary returns the state to stream map.
@@ -72,7 +77,14 @@ func (e *PDAppearanceEntry) SubDictionary() *common.COSDictionaryMap[*PDAppearan
 	if !e.IsSubDictionary() {
 		panic("This entry is not an appearance subdictionary")
 	}
-	dict := e.entry.(*cos.Dictionary)
+	// Java's entry is a COSDictionary by type, so it has no cast here. The port
+	// keeps the base (see NewPDAppearanceEntryOf), so asserting it back fails
+	// only for an entry Java's constructor would not have taken, and the panic
+	// names what was found.
+	dict, isDictionary := e.entry.(*cos.Dictionary)
+	if !isDictionary {
+		panic(fmt.Sprintf("annotation: the entry of an appearance is a %T, not a dictionary", e.entry))
+	}
 	m := map[string]*PDAppearanceStream{}
 	for _, name := range dict.KeySet() {
 		stream, _ := dict.GetDictionaryObject(name).(*cos.Stream)

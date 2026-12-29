@@ -64,6 +64,11 @@ type PDField interface {
 	// inheritableAttribute is the protected getInheritableAttribute, which the
 	// fields read their inherited entries through.
 	inheritableAttribute(key *cos.Name) cos.Base
+
+	// findKid is the package-private findKid, which every field inherits from
+	// PDField. Java calls it on the PDField it has just built; naming it here lets
+	// the port do the same, rather than assert an interface back out of the field.
+	findKid(name []string, nameIndex int) PDField
 }
 
 // PDFieldBase carries the state and the concrete methods every field shares.
@@ -160,8 +165,9 @@ func (f *PDFieldBase) Parent() *PDNonTerminalField { return f.parent }
 // findKid walks down the kids for the field the given path names. Java declares
 // it package-private.
 //
-// Java casts each kid to COSDictionary without a check; the port asserts the
-// same way.
+// Java casts each kid to COSDictionary without a check, so a kid that is
+// anything else throws ClassCastException; the port panics with the type it
+// found.
 func (f *PDFieldBase) findKid(name []string, nameIndex int) PDField {
 	var retval PDField
 	kids := f.dictionary.GetCOSArray(cos.Kids)
@@ -169,14 +175,16 @@ func (f *PDFieldBase) findKid(name []string, nameIndex int) PDField {
 		return nil
 	}
 	for i := 0; retval == nil && i < kids.Size(); i++ {
-		kidDictionary := kids.GetObject(i).(*cos.Dictionary)
+		kid := kids.GetObject(i)
+		kidDictionary, isDictionary := kid.(*cos.Dictionary)
+		if !isDictionary {
+			panic(fmt.Sprintf("form: a kid of a field is a %T, not a dictionary", kid))
+		}
 		if name[nameIndex] == kidDictionary.GetString(cos.T, "") {
 			nonTerminal, _ := f.self.(*PDNonTerminalField)
 			retval = fieldFromDictionary(f.acroForm, kidDictionary, nonTerminal)
 			if retval != nil && len(name) > nameIndex+1 {
-				retval = retval.(interface {
-					findKid(name []string, nameIndex int) PDField
-				}).findKid(name, nameIndex+1)
+				retval = retval.findKid(name, nameIndex+1)
 			}
 		}
 	}

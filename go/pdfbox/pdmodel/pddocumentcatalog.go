@@ -12,6 +12,8 @@ package pdmodel
 // form.SetAcroFormOfCatalog.
 
 import (
+	"fmt"
+
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/cos"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/common"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/documentinterchange/logicalstructure"
@@ -68,10 +70,14 @@ func (c *PDDocumentCatalog) Threads() *common.COSArrayList[*pagenavigation.PDThr
 	pdObjects := make([]*pagenavigation.PDThread, 0, array.Size())
 	for i := 0; i < array.Size(); i++ {
 		// Java casts the entry to COSDictionary without checking, so an array
-		// holding anything else throws ClassCastException; the port's type
-		// assertion panics, which is that cast.
-		pdObjects = append(pdObjects,
-			pagenavigation.NewPDThreadOf(array.GetObject(i).(*cos.Dictionary)))
+		// holding anything else throws ClassCastException; the port panics,
+		// naming the type found.
+		entry := array.GetObject(i)
+		thread, isDictionary := entry.(*cos.Dictionary)
+		if !isDictionary {
+			panic(fmt.Sprintf("pdmodel: element %d of /Threads is a %T, not a dictionary", i, entry))
+		}
+		pdObjects = append(pdObjects, pagenavigation.NewPDThreadOf(thread))
 	}
 	return common.NewCOSArrayListOf(pdObjects, array)
 }
@@ -190,8 +196,13 @@ func (c *PDDocumentCatalog) FindNamedDestinationPage(
 			}
 			// Java casts to PDPageDestination without checking, so a /Dests
 			// entry that is a named destination throws ClassCastException; the
-			// port's type assertion panics, which is that cast.
-			pageDestination = found.(destination.PageDestination)
+			// port panics, naming the type found.
+			page, isPage := found.(destination.PageDestination)
+			if !isPage {
+				panic(fmt.Sprintf("pdmodel: the /Dests entry %q is a %T, not a page destination",
+					name, found))
+			}
+			pageDestination = page
 		}
 	}
 	return pageDestination, nil
@@ -229,9 +240,14 @@ func (c *PDDocumentCatalog) OutputIntents() []*color.PDOutputIntent {
 		if object, isObject := cosBase.(*cos.Object); isObject {
 			cosBase = object.Object()
 		}
-		// Java casts the entry to COSDictionary without checking; the port's
-		// type assertion panics, which is that cast.
-		retval = append(retval, color.NewPDOutputIntent(cosBase.(*cos.Dictionary)))
+		// Java casts the entry to COSDictionary without checking, so one of
+		// another type throws ClassCastException; the port panics, naming the
+		// type found.
+		dict, isDictionary := cosBase.(*cos.Dictionary)
+		if !isDictionary {
+			panic(fmt.Sprintf("pdmodel: an /OutputIntents entry is a %T, not a dictionary", cosBase))
+		}
+		retval = append(retval, color.NewPDOutputIntent(dict))
 	}
 	return retval
 }

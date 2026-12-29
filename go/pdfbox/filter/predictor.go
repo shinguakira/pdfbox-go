@@ -67,10 +67,14 @@ const SysPropPredictorMaxRowLength = "org.apache.pdfbox.filter.predictormaxrowle
 // "PDFBOX-6265: prevent OOM with extreme values".
 const defaultMaxPredictorRowLength int64 = 10_000_000
 
+// copyBufferSize is io.Copy's own buffer size, which is what these stand in
+// for.
+const copyBufferSize = 32 * 1024
+
 // copyBuffers holds the buffers predictorDecoder.decode copies unpredicted data
 // through.
 var copyBuffers = sync.Pool{New: func() any {
-	buffer := make([]byte, 32*1024)
+	buffer := make([]byte, copyBufferSize)
 	return &buffer
 }}
 
@@ -389,7 +393,14 @@ func (d *predictorDecoder) decode(w io.Writer, r io.Reader) error {
 		// WriteTo and whose destination has no ReadFrom, which is a flate
 		// stream going into a ReadWriteBuffer. A source that has WriteTo still
 		// uses it; the buffer is only taken when io.Copy would have made one.
-		buffer := copyBuffers.Get().(*[]byte)
+		// the pool holds *[]byte and nothing else puts anything in it; a Get
+		// that somehow answers otherwise takes a fresh buffer rather than
+		// failing, since the pool is an optimisation
+		buffer, isBuffer := copyBuffers.Get().(*[]byte)
+		if !isBuffer {
+			fresh := make([]byte, copyBufferSize)
+			buffer = &fresh
+		}
 		defer copyBuffers.Put(buffer)
 		_, err := io.CopyBuffer(w, r, *buffer)
 		return err

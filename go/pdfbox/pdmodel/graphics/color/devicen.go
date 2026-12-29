@@ -67,10 +67,15 @@ func NewPDDeviceNOfArray(deviceN *cos.Array, resources ResourcesLike) (*PDDevice
 	c.tintTransform = tint
 
 	if deviceN.Size() > deviceNAttributes {
-		// Java casts without a check, so a /DeviceN whose fifth entry is not a
-		// dictionary throws ClassCastException; the port panics for the same.
-		c.attributes = NewPDDeviceNAttributesOfDictionary(
-			deviceN.GetObject(deviceNAttributes).(*cos.Dictionary))
+		// The fifth entry has to be a dictionary; anything else panics, naming the
+		// type it found.
+		entry := deviceN.GetObject(deviceNAttributes)
+		attributes, isDictionary := entry.(*cos.Dictionary)
+		if !isDictionary {
+			panic(fmt.Sprintf(
+				"color: the attributes of a DeviceN colour space are a %T, not a dictionary", entry))
+		}
+		c.attributes = NewPDDeviceNAttributesOfDictionary(attributes)
 	}
 
 	if err := c.initColorConversionCache(resources); err != nil {

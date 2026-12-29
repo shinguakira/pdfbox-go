@@ -101,7 +101,7 @@ func (p *Type2CharStringParser) parseSequence(bytes []byte, globalSubrIndex,
 
 func (p *Type2CharStringParser) getSubrBytes(subrIndex [][]byte, data *glyphData) []byte {
 	// Java casts the last entry to Integer and throws on anything else.
-	operand := data.sequence[len(data.sequence)-1].(int)
+	operand := integerOf(data.sequence[len(data.sequence)-1])
 	data.sequence = data.sequence[:len(data.sequence)-1]
 	subrNumber := calculateSubrNumber(operand, len(subrIndex))
 	if subrNumber < len(subrIndex) {

@@ -375,8 +375,11 @@ func (m *PDFMergerUtility) AppendDocument(destinationDoc, source *pdmodel.PDDocu
 
 	destInfo := destinationDoc.DocumentInformation()
 	srcInfo := source.DocumentInformation()
-	if err := mergeInto(srcInfo.COSObject().(*cos.Dictionary),
-		destInfo.COSObject().(*cos.Dictionary), cloner, nil); err != nil {
+	// Java's getCOSObject answers a COSDictionary for the document information,
+	// the catalog and the other wrappers below; the port's COSObject answers a
+	// cos.Base, so the typed Dictionary is read in its place, and nothing is
+	// asserted.
+	if err := mergeInto(srcInfo.Dictionary(), destInfo.Dictionary(), cloner, nil); err != nil {
 		return err
 	}
 
@@ -426,8 +429,8 @@ func (m *PDFMergerUtility) AppendDocument(destinationDoc, source *pdmodel.PDDocu
 // merge.
 func mergeThreads(cloner *PDFCloneUtility, destCatalog,
 	srcCatalog *pdmodel.PDDocumentCatalog) error {
-	destDictionary := destCatalog.COSObject().(*cos.Dictionary)
-	srcDictionary := srcCatalog.COSObject().(*cos.Dictionary)
+	destDictionary := destCatalog.Dictionary()
+	srcDictionary := srcCatalog.Dictionary()
 	destThreads := destDictionary.GetCOSArray(cos.Threads)
 
 	// A nil *cos.Array in a cos.Base is not a nil cos.Base, so the guard
@@ -465,7 +468,7 @@ func mergeNames(cloner *PDFCloneUtility, destCatalog, srcCatalog *pdmodel.PDDocu
 			if err != nil {
 				return err
 			}
-			destCatalog.COSObject().(*cos.Dictionary).SetItem(cos.Names, cloned)
+			destCatalog.Dictionary().SetItem(cos.Names, cloned)
 		} else if err := cloner.CloneMerge(srcNames, destNames); err != nil {
 			return err
 		}
@@ -474,9 +477,9 @@ func mergeNames(cloner *PDFCloneUtility, destCatalog, srcCatalog *pdmodel.PDDocu
 	// clone, and the /IDTree that is to be removed may be in it.
 	destNames = destCatalog.Names()
 
-	if destNames != nil && destNames.COSObject().(*cos.Dictionary).ContainsKey(cos.IDTree) {
+	if destNames != nil && destNames.Dictionary().ContainsKey(cos.IDTree) {
 		// found in 001031.pdf from PDFBOX-4417 and doesn't belong there
-		destNames.COSObject().(*cos.Dictionary).RemoveItem(cos.IDTree)
+		destNames.Dictionary().RemoveItem(cos.IDTree)
 		slog.Warn("Removed /IDTree from /Names dictionary, doesn't belong there")
 	}
 	return nil
@@ -494,7 +497,7 @@ func mergeDests(cloner *PDFCloneUtility, destCatalog, srcCatalog *pdmodel.PDDocu
 		if err != nil {
 			return err
 		}
-		destCatalog.COSObject().(*cos.Dictionary).SetItem(cos.Dests, cloned)
+		destCatalog.Dictionary().SetItem(cos.Dests, cloned)
 		return nil
 	}
 	return cloner.CloneMerge(srcDests, destDests)
@@ -562,10 +565,10 @@ func mergeOutline(cloner *PDFCloneUtility, destCatalog, srcCatalog *pdmodel.PDDo
 // /UseNone keeps it, where Java takes the source's mode over it, and a source
 // with an explicit /UseNone writes it, where Java writes nothing.
 func mergePageMode(destCatalog, srcCatalog *pdmodel.PDDocumentCatalog) {
-	if destCatalog.COSObject().(*cos.Dictionary).ContainsKey(cos.PageMode) {
+	if destCatalog.Dictionary().ContainsKey(cos.PageMode) {
 		return
 	}
-	if !srcCatalog.COSObject().(*cos.Dictionary).ContainsKey(cos.PageMode) {
+	if !srcCatalog.Dictionary().ContainsKey(cos.PageMode) {
 		return
 	}
 	destCatalog.SetPageMode(srcCatalog.PageMode())
@@ -622,8 +625,8 @@ func mergePageLabels(cloner *PDFCloneUtility, srcDoc, dstDoc *pdmodel.PDDocument
 // mergeMetadata is Java's /Metadata block.
 func mergeMetadata(cloner *PDFCloneUtility, destinationDoc *pdmodel.PDDocument,
 	destCatalog, srcCatalog *pdmodel.PDDocumentCatalog) error {
-	destMetadata := destCatalog.COSObject().(*cos.Dictionary).GetCOSStream(cos.Metadata)
-	srcMetadata := srcCatalog.COSObject().(*cos.Dictionary).GetCOSStream(cos.Metadata)
+	destMetadata := destCatalog.Dictionary().GetCOSStream(cos.Metadata)
+	srcMetadata := srcCatalog.Dictionary().GetCOSStream(cos.Metadata)
 	if destMetadata != nil || srcMetadata == nil {
 		return nil
 	}
@@ -650,16 +653,16 @@ func copyMetadataStream(cloner *PDFCloneUtility, destinationDoc *pdmodel.PDDocum
 		cloner, []*cos.Name{cos.Filter, cos.Length}); err != nil {
 		return err
 	}
-	destCatalog.COSObject().(*cos.Dictionary).SetItem(cos.Metadata, newStream.COSObject())
+	destCatalog.Dictionary().SetItem(cos.Metadata, newStream.COSObject())
 	return nil
 }
 
 // mergeOptionalContent is Java's /OCProperties block.
 func mergeOptionalContent(cloner *PDFCloneUtility,
 	destCatalog, srcCatalog *pdmodel.PDDocumentCatalog) error {
-	destDictionary := destCatalog.COSObject().(*cos.Dictionary)
+	destDictionary := destCatalog.Dictionary()
 	destOCP := destDictionary.GetCOSDictionary(cos.OCProperties)
-	srcOCP := srcCatalog.COSObject().(*cos.Dictionary).GetCOSDictionary(cos.OCProperties)
+	srcOCP := srcCatalog.Dictionary().GetCOSDictionary(cos.OCProperties)
 	switch {
 	case destOCP == nil && srcOCP != nil:
 		cloned, err := cloner.CloneForNewDocument(srcOCP)

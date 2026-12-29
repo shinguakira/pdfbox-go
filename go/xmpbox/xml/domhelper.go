@@ -20,20 +20,24 @@ import (
 func UniqueElementChild(description *Element) (*Element, error) {
 	nodes := description.ChildNodes()
 	pos := -1
+	var child *Element
 	for i, node := range nodes {
-		if _, isElement := node.(*Element); isElement {
+		if element, isElement := node.(*Element); isElement {
 			if pos >= 0 {
 				// invalid : found two child elements
 				return nil, NewXmpParsingError(Undefined,
 					"Found two child elements in "+description.String())
 			}
 			pos = i
+			child = element
 		}
 	}
 	if pos < 0 {
 		return nil, nil
 	}
-	return nodes[pos].(*Element), nil
+	// Java casts nl.item(pos) to Element, which the instanceof test in the loop
+	// has made certain of; the port keeps the element that test found.
+	return child, nil
 }
 
 // FirstChildElement returns the first element child, and nil where there is

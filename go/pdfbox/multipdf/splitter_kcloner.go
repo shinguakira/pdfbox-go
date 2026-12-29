@@ -270,12 +270,12 @@ func (s *Splitter) processAnnotations(imported *pdmodel.PDPage) error {
 	clonedAnnotations := make([]annotation.PDAnnotation, 0, len(annotations))
 	for _, ann := range annotations {
 		// create a shallow clone
-		clonedDict := cos.NewDictionaryFrom(ann.COSObject().(*cos.Dictionary))
+		clonedDict := cos.NewDictionaryFrom(ann.AnnotationDictionary())
 		annotationClone, err := annotation.CreateAnnotation(clonedDict)
 		if err != nil {
 			return err
 		}
-		s.annotDictMap[ann.COSObject().(*cos.Dictionary)] = clonedDict
+		s.annotDictMap[ann.AnnotationDictionary()] = clonedDict
 		clonedAnnotations = append(clonedAnnotations, annotationClone)
 
 		if link, isLink := annotationClone.(*annotation.PDAnnotationLink); isLink {
@@ -365,7 +365,7 @@ func (s *Splitter) fixLinkDestination(link *annotation.PDAnnotationLink) error {
 	if goToAction != nil {
 		// if action is not null, then the destination came from an action,
 		// thus clone action as well, then assign destination clone, then action
-		clonedActionDict := cos.NewDictionaryFrom(goToAction.COSObject().(*cos.Dictionary))
+		clonedActionDict := cos.NewDictionaryFrom(goToAction.ActionDictionary())
 		dstAction, isGoTo := action.CreateAction(clonedActionDict).(*action.PDActionGoTo)
 		if !isGoTo {
 			return nil
@@ -395,25 +395,25 @@ func (s *Splitter) fixMarkupAndPopup(ann annotation.PDAnnotation, imported *pdmo
 		}
 		// clonedMarkupDict will be null if markup annotation is an orphan (not
 		// in annotation list)
-		clonedMarkupDict := s.annotDictMap[annotationMarkup.COSObject().(*cos.Dictionary)]
+		clonedMarkupDict := s.annotDictMap[annotationMarkup.AnnotationDictionary()]
 		if clonedMarkupDict != nil {
-			popup.COSObject().(*cos.Dictionary).SetItem(cos.Parent, clonedMarkupDict)
+			popup.AnnotationDictionary().SetItem(cos.Parent, clonedMarkupDict)
 		} else {
-			popup.COSObject().(*cos.Dictionary).RemoveItem(cos.Parent)
+			popup.AnnotationDictionary().RemoveItem(cos.Parent)
 		}
 	}
 }
 
 func (s *Splitter) fixPopupOfMarkup(markup *annotation.PDAnnotationMarkup,
 	annotationPopup *annotation.PDAnnotationPopup, imported *pdmodel.PDPage) {
-	clonedPopupDict := s.annotDictMap[annotationPopup.COSObject().(*cos.Dictionary)]
+	clonedPopupDict := s.annotDictMap[annotationPopup.AnnotationDictionary()]
 	if clonedPopupDict != nil {
-		markup.COSObject().(*cos.Dictionary).SetItem(cos.Popup, clonedPopupDict)
+		markup.AnnotationDictionary().SetItem(cos.Popup, clonedPopupDict)
 		return
 	}
 	// orphan popup (not in annotation list); clone it and fix references
-	clonedPopupDict = cos.NewDictionaryFrom(annotationPopup.COSObject().(*cos.Dictionary))
-	s.annotDictMap[annotationPopup.COSObject().(*cos.Dictionary)] = clonedPopupDict
+	clonedPopupDict = cos.NewDictionaryFrom(annotationPopup.AnnotationDictionary())
+	s.annotDictMap[annotationPopup.AnnotationDictionary()] = clonedPopupDict
 	annotationPopupClone := annotation.NewPDAnnotationPopupOf(clonedPopupDict)
 	annotationPopupClone.SetParent(markup)
 	markup.SetPopup(annotationPopupClone)
