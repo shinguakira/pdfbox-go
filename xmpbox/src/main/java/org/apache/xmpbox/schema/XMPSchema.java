@@ -1030,7 +1030,8 @@ public class XMPSchema extends AbstractStructuredType
                 for (AbstractField child : arrayProp.getContainer().getAllProperties())
                 {
                     // try to find the same lang definition
-                    if (child.getAttribute(XmpConstants.LANG_NAME).getValue().equals(language))
+                    Attribute attr = child.getAttribute(XmpConstants.LANG_NAME);
+                    if (attr != null && language.equals(attr.getValue()))
                     {
                         // the same language has been found
                         arrayProp.getContainer().removeProperty(child);
@@ -1045,6 +1046,11 @@ public class XMPSchema extends AbstractStructuredType
                         return;
                     }
                 }
+                // nothing to remove
+                if (value == null)
+                {
+                    return;
+                }
                 // if no definition found, we add a new one
                 TextType langValue = createTextType(XmpConstants.LIST_NAME, value);
                 langValue.setAttribute(new Attribute(XMLConstants.XML_NS_URI, XmpConstants.LANG_NAME, language));
@@ -1052,7 +1058,7 @@ public class XMPSchema extends AbstractStructuredType
                 reorganizeAltOrder(arrayProp.getContainer());
             }
         }
-        else
+        else if (value != null)
         {
             arrayProp = createArrayProperty(name, Cardinality.Alt);
             TextType langValue = createTextType(XmpConstants.LIST_NAME, value);
@@ -1085,7 +1091,7 @@ public class XMPSchema extends AbstractStructuredType
                 for (AbstractField child : arrayProp.getContainer().getAllProperties())
                 {
                     Attribute text = child.getAttribute(XmpConstants.LANG_NAME);
-                    if (text != null && text.getValue().equals(language))
+                    if (text != null && language.equals(text.getValue()))
                     {
                         return ((TextType) child).getStringValue();
                     }

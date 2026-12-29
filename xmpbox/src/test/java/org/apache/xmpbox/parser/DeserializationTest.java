@@ -44,10 +44,12 @@ import org.apache.xmpbox.schema.PDFAIdentificationSchema;
 import org.apache.xmpbox.schema.XMPBasicSchema;
 import org.apache.xmpbox.schema.XMPMediaManagementSchema;
 import org.apache.xmpbox.schema.XMPSchema;
+import org.apache.xmpbox.type.ArrayProperty;
 import org.apache.xmpbox.type.BadFieldValueException;
 import org.apache.xmpbox.type.DateType;
 import org.apache.xmpbox.type.DefinedStructuredType;
 import org.apache.xmpbox.type.ThumbnailType;
+import org.apache.xmpbox.type.VersionType;
 import org.apache.xmpbox.xml.DomXmpParser;
 import org.apache.xmpbox.xml.XmpParsingException;
 import org.apache.xmpbox.xml.XmpParsingException.ErrorType;
@@ -109,7 +111,7 @@ class DeserializationTest
         try (InputStream is = DomXmpParser.class.getResourceAsStream("/org/apache/xmpbox/parser/structured_recursive.xml"))
         {
             XMPMetadata metadata = xdb.parse(is);
-            checkTransform(metadata, "62495942572014793625872774972947435765670563107818217447706375288846297812281", metadata.getAllSchemas().size());
+            checkTransform(metadata, "90038777076745717257890054206348011916357471547890540999606661372415263196664", metadata.getAllSchemas().size());
         }
     }
 
@@ -119,7 +121,7 @@ class DeserializationTest
         try (InputStream is = DomXmpParser.class.getResourceAsStream("/org/apache/xmpbox/parser/empty_list.xml"))
         {
             XMPMetadata metadata = xdb.parse(is);
-            checkTransform(metadata, "95754993383010030299848397520773287413798669761891751126809013411187892693280", metadata.getAllSchemas().size());
+            checkTransform(metadata, "111688626783540452923240282608150534731245537122280154732403312483295219710775", metadata.getAllSchemas().size());
         }
     }
 
@@ -204,7 +206,7 @@ class DeserializationTest
             assertEquals("[name=TextType:John Doe]", dst.getProperty("name").toString());
             assertEquals("[mailto=TextType:john@acme.com]", dst.getProperty("mailto").toString());
 
-            checkTransform(metadata, "64755266855514150823517184659364700851455308334441170957883187622624192802093", metadata.getAllSchemas().size());
+            checkTransform(metadata, "81895246961328143278751715248459898677570078916121147283379244662609192010754", metadata.getAllSchemas().size());
         }
     }
 
@@ -395,6 +397,112 @@ class DeserializationTest
                 + "<?xpacket end=\"w\"?>";
         XMPMetadata metadata = xdb.parse(xmpmeta.getBytes(StandardCharsets.UTF_8));
         checkTransform(metadata, "19030153876683461724958694183980892665426846590791273142114566290124997390122", metadata.getAllSchemas().size());
+    }
+
+    @Test
+    void testEmptyPrefix() throws XmpParsingException, TransformerException, NoSuchAlgorithmException, IOException
+    {
+        try (InputStream is = DomXmpParser.class.getResourceAsStream("/org/apache/xmpbox/xml/PDFBOX-5835.xml"))
+        {
+            XMPMetadata metadata = xdb.parse(is);
+            checkTransform(metadata, "76342288951380061561202214589873663091763541862780996172492623482850733867723", metadata.getAllSchemas().size());
+        }
+    }
+
+    @Test
+    void testPDFBOX5835full() throws XmpParsingException, TransformerException, NoSuchAlgorithmException
+    {
+        // ZUGFeRD format schemata are apache licensed
+        // https://www.ferd-net.de/en/ueber-uns/ressourcen-1/veroeffentlichungen/disclaimer-and-rights-of-use-zugferd
+        String xmpmeta = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n" +
+                "<?xpacket begin=\"\uFEFF\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"FIS/xee\">\n" +
+                " <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n" +
+                " <rdf:Description xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\">\n" +
+                "   <pdfaid:part>3</pdfaid:part>\n" +
+                "   <pdfaid:conformance>A</pdfaid:conformance>\n" +
+                "  </rdf:Description>\n" +
+                "  <rdf:Description xmlns:pdfaExtension=\"http://www.aiim.org/pdfa/ns/extension/\" xmlns:pdfaField=\"http://www.aiim.org/pdfa/ns/field#\" xmlns:pdfaProperty=\"http://www.aiim.org/pdfa/ns/property#\" xmlns:pdfaSchema=\"http://www.aiim.org/pdfa/ns/schema#\" xmlns:pdfaType=\"http://www.aiim.org/pdfa/ns/type#\" rdf:about=\"\"/>\n" +
+                "  <rdf:Description>\n" +
+                "   <schemas xmlns=\"http://www.aiim.org/pdfa/ns/extension/\">\n" +
+                "    <rdf:Bag>\n" +
+                "     <rdf:li rdf:parseType=\"Resource\">\n" +
+                "      <schema xmlns=\"http://www.aiim.org/pdfa/ns/schema#\">ZUGFeRD PDFA Extension Schema</schema>\n" +
+                "      <namespaceURI xmlns=\"http://www.aiim.org/pdfa/ns/schema#\">urn:ferd:pdfa:CrossIndustryDocument:invoice:1p0#</namespaceURI>\n" +
+                "      <prefix xmlns=\"http://www.aiim.org/pdfa/ns/schema#\">zf</prefix>\n" +
+                "      <property xmlns=\"http://www.aiim.org/pdfa/ns/schema#\">\n" +
+                "       <rdf:Seq>\n" +
+                "        <rdf:li rdf:parseType=\"Resource\">\n" +
+                "         <name xmlns=\"http://www.aiim.org/pdfa/ns/property#\">DocumentFileName</name>\n" +
+                "         <valueType xmlns=\"http://www.aiim.org/pdfa/ns/property#\">Text</valueType>\n" +
+                "         <category xmlns=\"http://www.aiim.org/pdfa/ns/property#\">external</category>\n" +
+                "         <description xmlns=\"http://www.aiim.org/pdfa/ns/property#\">name of the embedded XML invoice file</description>\n" +
+                "        </rdf:li>\n" +
+                "        <rdf:li rdf:parseType=\"Resource\">\n" +
+                "         <name xmlns=\"http://www.aiim.org/pdfa/ns/property#\">DocumentType</name>\n" +
+                "         <valueType xmlns=\"http://www.aiim.org/pdfa/ns/property#\">Text</valueType>\n" +
+                "         <category xmlns=\"http://www.aiim.org/pdfa/ns/property#\">external</category>\n" +
+                "         <description xmlns=\"http://www.aiim.org/pdfa/ns/property#\">INVOICE</description>\n" +
+                "        </rdf:li>\n" +
+                "        <rdf:li rdf:parseType=\"Resource\">\n" +
+                "         <name xmlns=\"http://www.aiim.org/pdfa/ns/property#\">Version</name>\n" +
+                "         <valueType xmlns=\"http://www.aiim.org/pdfa/ns/property#\">Text</valueType>\n" +
+                "         <category xmlns=\"http://www.aiim.org/pdfa/ns/property#\">external</category>\n" +
+                "         <description xmlns=\"http://www.aiim.org/pdfa/ns/property#\">The actual version of the ZUGFeRD data</description>\n" +
+                "        </rdf:li>\n" +
+                "        <rdf:li rdf:parseType=\"Resource\">\n" +
+                "         <name xmlns=\"http://www.aiim.org/pdfa/ns/property#\">ConformanceLevel</name>\n" +
+                "         <valueType xmlns=\"http://www.aiim.org/pdfa/ns/property#\">Text</valueType>\n" +
+                "         <category xmlns=\"http://www.aiim.org/pdfa/ns/property#\">external</category>\n" +
+                "         <description xmlns=\"http://www.aiim.org/pdfa/ns/property#\">The conformance level of the ZUGFeRD data</description>\n" +
+                "        </rdf:li>\n" +
+                "       </rdf:Seq>\n" +
+                "      </property>\n" +
+                "     </rdf:li>\n" +
+                "    </rdf:Bag>\n" +
+                "   </schemas>\n" +
+                "  </rdf:Description>\n" +
+                "  <rdf:Description xmlns:zf=\"urn:ferd:pdfa:CrossIndustryDocument:invoice:1p0#\" rdf:about=\"\" zf:ConformanceLevel=\"EXTENDED\" "
+                + "zf:DocumentFileName=\"ZUGFeRD-invoice.xml\" zf:DocumentType=\"INVOICE\" zf:Version=\"1.0\"/>\n" +
+                " </rdf:RDF>\n" +
+                "</x:xmpmeta><?xpacket end=\"w\"?>\n";
+        DomXmpParser xmpParser = new DomXmpParser();
+        xmpParser.setStrictParsing(false); // because of urn:ferd:pdfa:CrossIndustryDocument:invoice:1p0#
+        XMPMetadata xmp = xmpParser.parse(xmpmeta.getBytes(StandardCharsets.UTF_8));
+        assertEquals(3, xmp.getAllSchemas().size());
+        xdb.setStrictParsing(false);
+        checkTransform(xmp, "24184050253482598519717049591928808068361084729810048071472983378913631802817", xmp.getAllSchemas().size());
+    }
+
+    @Test
+    void testEmptyPrefixInStructuredProperty() throws XmpParsingException, TransformerException, NoSuchAlgorithmException
+    {
+        // XMP by Claude Sonnet 5.6
+        String xmpmeta = 
+            "<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n" +
+            "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"\n" +
+            "         xmlns:xmpMM=\"http://ns.adobe.com/xap/1.0/mm/\"\n" +
+            "         xmlns:stEvt=\"http://ns.adobe.com/xap/1.0/sType/ResourceEvent#\">\n" +
+            "  <rdf:Description rdf:about=\"\" xmlns=\"http://ns.adobe.com/xap/1.0/sType/Version#\">\n" +
+            "    <xmpMM:Versions>\n" +
+            "      <rdf:Seq>\n" +
+            "        <rdf:li rdf:parseType=\"Resource\">\n" +
+            "          <event rdf:parseType=\"Resource\">\n" +
+            "            <stEvt:action>saved</stEvt:action>\n" +
+            "          </event>\n" +
+            "        </rdf:li>\n" +
+            "      </rdf:Seq>\n" +
+            "    </xmpMM:Versions>\n" +
+            "  </rdf:Description>\n" +
+            "</rdf:RDF>\n" +
+            "<?xpacket end=\"w\"?>";
+        DomXmpParser xmpParser = new DomXmpParser();
+        XMPMetadata xmp = xmpParser.parse(xmpmeta.getBytes(StandardCharsets.UTF_8));
+        assertEquals(1, xmp.getAllSchemas().size());
+        XMPMediaManagementSchema xmpMediaManagementSchema = xmp.getXMPMediaManagementSchema();
+        ArrayProperty ap = xmpMediaManagementSchema.getVersionsProperty();
+        VersionType vt = (VersionType) ap.getAllProperties().iterator().next();
+        assertEquals("saved", vt.getEvent().getAction());
+        checkTransform(xmp, "19150107935162277606154305705908524946832562102643634043211014705810745586744", xmp.getAllSchemas().size());
     }
 
     private void checkTransform(XMPMetadata metadata, String expected, int expectedSchemaCount)
