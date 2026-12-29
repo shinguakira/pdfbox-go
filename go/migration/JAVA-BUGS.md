@@ -53,7 +53,7 @@ Where each one stands on both sides, as `fixed`, `partial` or `not`. Entry 51 al
 | 55 | fixed `de96a618a` PDFBOX-6321 | fixed `456752d4a` | `XMPMediaManagementSchema.addVersions` writes the wrong kind of array |
 | 57 | fixed `6609e9856` PDFBOX-6321 | not | [`DomXmpParser.parseDescriptionInner` reaches through a null type](#57-domxmpparserparsedescriptioninner-reaches-through-a-null-type) |
 | 58 | fixed `0b491ff3b` PDFBOX-6379 | not | [`XMPMetadata.createAndAddPDFAExtensionSchemaWithNS` ignores its argument](#58-xmpmetadatacreateandaddpdfaextensionschemawithns-ignores-its-argument) |
-| 59 | not | not | [`XmpSerializer` cannot write a property whose element had no prefix](#59-xmpserializer-cannot-write-a-property-whose-element-had-no-prefix) |
+| 59 | fixed `47de90fee` PDFBOX-6381 | not | [`XmpSerializer` cannot write a property whose element had no prefix](#59-xmpserializer-cannot-write-a-property-whose-element-had-no-prefix) |
 | 60 | fixed `0a63aa006` PDFBOX-6321 | not | [`XMPSchema.removeUnqualifiedSequenceDateValue` dereferences an empty date](#60-xmpschemaremoveunqualifiedsequencedatevalue-dereferences-an-empty-date) |
 | 61 | fixed `9663fc153` PDFBOX-6321 | fixed `1218696b0` `a15df80e0` | `XMPSchema.getUnqualifiedSequenceDateValueList` puts nulls in the list |
 | 62 | fixed `61b340846` PDFBOX-6371 | fixed `21e0b2ef7` | `ScratchFile.markPagesAsFree` walks to `count` rather than `off + count` |
@@ -65,7 +65,7 @@ Where each one stands on both sides, as `fixed`, `partial` or `not`. Entry 51 al
 | 68 | fixed `1f3087ce7` PDFBOX-6321 | fixed `2b0a0860b` | The default `available()` has no lower bound, and answers a negative count |
 | 69 | fixed `ffe276a18` PDFBOX-6389 | fixed `6d3d5f3bd` | A write at an exact chunk boundary lands on the first byte of the chunk |
 | 70 | not | not | [`SequenceRandomAccessRead` checks the list it was given, not the list it keeps](#70-sequencerandomaccessread-checks-the-list-it-was-given-not-the-list-it-keeps) |
-| 71 | fixed `f085c3c44` PDFBOX-6321 | not | [`SequenceRandomAccessRead.close` leaks every source after the first failure](#71-sequencerandomaccessreadclose-leaks-every-source-after-the-first-failure) |
+| 71 | fixed `f085c3c44` `ff6b558f5` PDFBOX-6321 | not | [`SequenceRandomAccessRead.close` leaks every source after the first failure](#71-sequencerandomaccessreadclose-leaks-every-source-after-the-first-failure) |
 | 72 | fixed `efa454ee0` PDFBOX-6372 | fixed `4e7f0d705` | `ScratchFile.close` walks the buffer list without the lock the list has |
 | 73 | fixed `fd54bdb30` PDFBOX-6321 | not | [`RandomAccessReadMemoryMappedFile` leaks its channel on a file it refuses](#73-randomaccessreadmemorymappedfile-leaks-its-channel-on-a-file-it-refuses) |
 | 74 | fixed `96763c138` PDFBOX-6321 | fixed `863322826` `d1c78c469` `10aca79ac` | `TrueTypeEmbedder.getTag` indexes its alphabet with a negative remainder |
@@ -81,7 +81,7 @@ Where each one stands on both sides, as `fixed`, `partial` or `not`. Entry 51 al
 | 86 | fixed `2900f597d` PDFBOX-6393 | fixed `0c1ddabf3` `3ac27e167` | `TilingPaintFactory`'s cache cannot hit for an uncoloured pattern, and would throw if it did |
 | 89 | fixed `497956604` PDFBOX-6321 | not | [`PublicKeySecurityHandler` copies a 256-bit key out of a 160-bit digest for an encryption version it does not implement](#89-publickeysecurityhandler-copies-a-256-bit-key-out-of-a-160-bit-digest-for-an-encryption-version-it-does-not-implement) |
 | 90 | fixed `f4a6e1163` PDFBOX-6321 | fixed `9fa1c2fa4` `bcae8af3e` | [`PDStream.getFilters` hands back an unresolved reference as a `COSName`](#90-pdstreamgetfilters-hands-back-an-unresolved-reference-as-a-cosname) |
-| 91 | not | not | [A type 4 function with too few outputs takes the whole page down, not the shading](#91-a-type-4-function-with-too-few-outputs-takes-the-whole-page-down-not-the-shading) |
+| 91 | fixed `1145ceb70` PDFBOX-6321 | not | [A type 4 function with too few outputs takes the whole page down, not the shading](#91-a-type-4-function-with-too-few-outputs-takes-the-whole-page-down-not-the-shading) |
 | 92 | fixed `47d20cb71` PDFBOX-6331 | fixed `f99e5f982` | Type 4 `roll` pops past the bottom of the stack when `\|j\|` exceeds `n` |
 | 93 | fixed `47d20cb71` `78b2bdb16` PDFBOX-6331 | fixed `807fe8863` `34e57022e` | [Type 4 comparisons compare two integers as `float`](#93-type-4-comparisons-compare-two-integers-as-float) |
 | 94 | fixed `eddffeada` PDFBOX-6321 | not | [`XMPSchema.setUnqualifiedLanguagePropertyValue` dereferences a missing `xml:lang`](#94-xmpschemasetunqualifiedlanguagepropertyvalue-dereferences-a-missing-xmllang) |
@@ -420,7 +420,7 @@ So a caller that reads the form and then asks for it again with `null`, wanting 
 
 ## 51. `PDColorSpace.create` drops the resources when it builds a pattern's underlying colour space
 
-**Where** `pdfbox/src/main/java/org/apache/pdfbox/pdmodel/graphics/color/PDColorSpace.java`, the `/Pattern` arm of `create(COSBase, PDResources, boolean)` that handles an array.
+**Where** `pdfbox/src/main/java/org/apache/pdfbox/pdmodel/graphics/color/PDColorSpace.java`, the `/Pattern` arm of `create(COSBase, PDResources)` that handles an array.
 
 ```java
 else if (name == COSName.PATTERN)
@@ -436,7 +436,7 @@ else if (name == COSName.PATTERN)
 }
 ```
 
-**What it does** An uncoloured tiling pattern names its underlying colour space as the second entry of `[/Pattern <colourspace>]`. The method is holding a `PDResources` — it passes it to the `PDPattern` on the very same line — but builds the underlying colour space with the **one-argument** `create`, which is `create(colorSpace, null, false)`. So the underlying space is resolved with no resources at all.
+**What it does** An uncoloured tiling pattern names its underlying colour space as the second entry of `[/Pattern <colourspace>]`. The method is holding a `PDResources` — it passes it to the `PDPattern` on the very same line — but builds the underlying colour space with the **one-argument** `create`, which is `create(colorSpace, null)`. So the underlying space is resolved with no resources at all.
 
 Everything else that recurses in this method passes them on: `PDIndexed`, `PDSeparation` and `PDDeviceN` all take `resources` and hand them to the base colour space they build.
 
@@ -632,7 +632,7 @@ The filter builds a new list and leaves the argument as it was, so the check say
 
 **In the Go** not carried: `go/pdfio/sequenceread.go`, `NewSequenceRead`, checks the sources left after filtering and answers "empty list" when there are none. An index panic for an input the constructor already has an error for was the worse of the two. Said where it is.
 
-**Upstream** not fixed. `eae91d0e9` (PDFBOX-6321, 2026-12-05) moved the check from before the filter to after it and left it testing `randomAccessReadList`. The filter does not change that list, so the check answers the same in either place, and the constructor answers every input as it did before the move: measured on the constructor from before it and on the one in this tree, the six inputs above give the same six answers. `f085c3c44` and `88e192e1c`, the two commits to the file since, did not touch the constructor.
+**Upstream** not fixed. `eae91d0e9` (PDFBOX-6321, 2026-12-05) moved the check from before the filter to after it and left it testing `randomAccessReadList`. The filter does not change that list, so the check answers the same in either place, and the constructor answers every input as it did before the move: measured on the constructor from before it and on the one in this tree, the six inputs above give the same six answers. `f085c3c44`, `88e192e1c` and `ff6b558f5`, the three commits to the file since, did not touch the constructor.
 
 ---
 
@@ -945,7 +945,7 @@ Nothing on that stack catches it. `eval` declares `throws IOException` and every
 
 It is **not reached on that document**, though, and the reason is a second difference rather than this one: the file's `/Decode` gives the shading's parameter a range of plus and minus `FLT_MAX`, and the port's mesh paints no pixel at all for it, so the function is never asked and the page comes out white where PDFBox's is lost. Evaluating the function directly, on the same document, raises the same error on both sides -- measured with a scratch harness over object `6 0`. So what is untested is the carry: no document is yet known whose mesh the port paints *and* whose function is short, which is what it would take to see the port take a page down the way the Java does.
 
-**Upstream** not fixed. PDFBOX-6320 (`7611f9329`, 2026-11-19), in the sync of 2026-11-21, wrapped `instructions.execute(context)` in a catch for `EmptyStackException` and `ClassCastException` and rethrows them as `IOException` — the answer this entry asks for, two statements above the throw it is about. PDFBOX-6362 (`803b88270`, 2026-12-03) added `IllegalStateException` to that catch, for the limits it put on the stack, the executed instructions and the nesting inside `execute`. The throw this entry is about is below the `try` block (`PDFunctionType4.java:89`), so the catch does not reach it: the `IllegalStateException` for too few output values is untouched and still unchecked, and the page is still lost. Measured on the Java in this tree: `{ dup }` against a `/Range` of three raises `IllegalStateException` out of `eval`, where an empty stack, a wrong operand type and a stack over 1000 entries all come out as `IOException`; and `PDFRenderer.renderImage(0, 1)` on `bug_440028542.pdf` throws it from `Type6ShadingPaint.createContext`, on the stack above. The Go follows both commits and leaves the same throw alone: `Eval` returns the three failures as errors, and the panic for too few output values stays.
+**Upstream** fixed. PDFBOX-6320 (`7611f9329`, 2026-11-19), in the sync of 2026-11-21, wrapped `instructions.execute(context)` in a catch for `EmptyStackException` and `ClassCastException` and rethrows them as `IOException` — the answer this entry asks for, two statements above the throw it is about. PDFBOX-6362 (`803b88270`, 2026-12-03) added `IllegalStateException` to that catch, for the limits it put on the stack, the executed instructions and the nesting inside `execute`. The throw this entry is about is below the `try` block (`PDFunctionType4.java:89`), so the catch did not reach it. `1145ceb70` (PDFBOX-6321, 2026-12-29) then replaced that `IllegalStateException` with an `IOException`.
 
 ---
 
@@ -965,11 +965,11 @@ It is **not reached on that document**, though, and the reason is a second diffe
 if (child.getAttribute(XmpConstants.LANG_NAME).getValue().equals(language))
 ```
 
-**What it does** `getAttribute` answers null for an item that carries no `xml:lang`, and the loop reaches straight through it. The two readers of the same qualifier beside it ask first, at lines 1087 and 1123. every multilingual setter goes through this method, so adding a language to an `rdf:Alt` whose first item has no `xml:lang` raises NullPointerException rather than adding it.
+**What it does** `getAttribute` answers null for an item that carries no `xml:lang`, and the loop reaches straight through it. The two readers of the same qualifier beside it ask first, at lines 1093 and 1129. every multilingual setter goes through this method, so adding a language to an `rdf:Alt` whose first item has no `xml:lang` raises NullPointerException rather than adding it.
 
 **What correct would be** what those two do: treat an absent qualifier as "not this language".
 
 **In the Go** not carried: `languageOf` in `go/xmpbox/schema/xmpschema.go` answers the empty string for an absent qualifier. The same divergence entry 52 records.
 
-**Upstream** fixed. Apache `e6071ae77`, PDFBOX-6321, guarded `reorganizeAltOrder` — entry 52 — and left this caller alone. `eddffeada` (svn r1942335) then read the qualifier into a local and skipped an item that has none, at the line this entry quotes. Its git message says PDFBOX-6421; the revision is listed under PDFBOX-6321, in comment 18166578. It is newer than the Java in this tree, which ends at `88e192e1c` (2026-12-18) and still dereferences at `XMPSchema.java:1033`. Measured: `setTitle("fr", "Titre")` on an `rdf:Alt` whose only item has no `xml:lang` raises NullPointerException on the file in this tree, and adds the title on the same file with only that change applied. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
+**Upstream** fixed. Apache `e6071ae77`, PDFBOX-6321, guarded `reorganizeAltOrder` — entry 52 — and left this caller alone. `eddffeada` (svn r1942335) then read the qualifier into a local and skipped an item that has none, at the line this entry quotes. Its git message says PDFBOX-6421; the revision is listed under PDFBOX-6321, in comment 18166578. Measured: `setTitle("fr", "Titre")` on an `rdf:Alt` whose only item has no `xml:lang` raises NullPointerException on the file before that change, and adds the title on the same file with only that change applied. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
 
