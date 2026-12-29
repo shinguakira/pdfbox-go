@@ -628,15 +628,19 @@ func (s *XMPSchema) UnqualifiedSequenceDateValueList(seqName string) []time.Time
 func (s *XMPSchema) ReorganizeAltOrder(alt *xmptype.ComplexPropertyContainer) {
 	all := alt.AllProperties()
 	// If alternatives contains x-default in first value
-	if len(all) > 0 && languageOf(all[0]) == xmptype.XDefault {
-		return
+	if len(all) > 0 {
+		langAttribute := all[0].Attribute(xmptype.LangName)
+		if langAttribute != nil && xmptype.XDefault == langAttribute.Value() {
+			return
+		}
 	}
 	// Find the xdefault definition
 	var xdefault xmptype.AbstractField
 	xdefaultFound := false
 	for i := 1; i < len(all) && !xdefaultFound; i++ {
 		xdefault = all[i]
-		if languageOf(xdefault) == xmptype.XDefault {
+		langAttribute := xdefault.Attribute(xmptype.LangName)
+		if langAttribute != nil && xmptype.XDefault == langAttribute.Value() {
 			alt.RemoveProperty(xdefault)
 			xdefaultFound = true
 		}
@@ -658,18 +662,6 @@ func (s *XMPSchema) ReorganizeAltOrder(alt *xmptype.ComplexPropertyContainer) {
 	}
 }
 
-// languageOf reads the xml:lang attribute of an alternative.
-//
-// Java dereferences getAttribute(LANG_NAME) without a null check, which is an
-// NPE for an alternative that has none; the port answers the empty string, which
-// no language equals. See migration/JAVA-BUGS.md.
-func languageOf(field xmptype.AbstractField) string {
-	if attribute := field.Attribute(xmptype.LangName); attribute != nil {
-		return attribute.Value()
-	}
-	return ""
-}
-
 // SetUnqualifiedLanguagePropertyValue sets the value of the named alternative
 // in the given language, and removes it where the value is empty.
 func (s *XMPSchema) SetUnqualifiedLanguagePropertyValue(name, language, value string) error {
@@ -686,20 +678,20 @@ func (s *XMPSchema) SetUnqualifiedLanguagePropertyValue(name, language, value st
 		// Try to find a definition
 		for _, child := range arrayProp.Container().AllProperties() {
 			// try to find the same lang definition
-			if languageOf(child) != language {
-				continue
-			}
-			// the same language has been found
-			arrayProp.Container().RemoveProperty(child)
-			if value != "" {
-				langValue, err := s.createLangValue(value, language)
-				if err != nil {
-					return err
+			attr := child.Attribute(xmptype.LangName)
+			if attr != nil && language == attr.Value() {
+				// the same language has been found
+				arrayProp.Container().RemoveProperty(child)
+				if value != "" {
+					langValue, err := s.createLangValue(value, language)
+					if err != nil {
+						return err
+					}
+					arrayProp.Container().AddProperty(langValue)
 				}
-				arrayProp.Container().AddProperty(langValue)
+				s.ReorganizeAltOrder(arrayProp.Container())
+				return nil
 			}
-			s.ReorganizeAltOrder(arrayProp.Container())
-			return nil
 		}
 		// if no definition found, we add a new one
 		langValue, err := s.createLangValue(value, language)

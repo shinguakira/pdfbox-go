@@ -63,21 +63,20 @@ func (s *SequenceRead) checkClosed() error {
 	return nil
 }
 
-// Close closes every source in the sequence.
+// Close closes every source in the sequence, and reports the first failure once
+// the last one is closed.
 //
-// Java's loop lets the first failure propagate, so the sources after it are
-// never closed and isClosed stays false -- the sequence leaks handles and then
-// claims to be open. The port closes all of them and reports the first failure.
-// See migration/JAVA-BUGS.md entry 71.
+// Port of close(). Until PDFBOX-6321 the Java loop let the first failure end it,
+// so the sources after it were never closed and isClosed stayed false;
+// f085c3c44 closes each one with IOUtils.closeAndLogException and ff6b558f5
+// throws the first failure afterwards. See migration/JAVA-BUGS.md entry 71.
 func (s *SequenceRead) Close() error {
 	if s.closed {
 		return nil
 	}
 	var firstErr error
 	for _, r := range s.readers {
-		if err := r.Close(); err != nil && firstErr == nil {
-			firstErr = err
-		}
+		firstErr = CloseAndKeepError(r, firstErr)
 	}
 	s.readers = nil
 	s.closed = true

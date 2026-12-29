@@ -10,9 +10,8 @@ import "errors"
 // wrapping these where the Java throws them, so that Eval can tell them from the
 // unchecked failures it still lets through -- the IllegalArgumentException of
 // `rangecheck` and of a negative `sqrt`, the UnsupportedOperationException of an
-// unknown operator, the NumberFormatException of a token that is not a number,
-// and the IllegalStateException of too few output values, which is thrown
-// outside the try.
+// unknown operator, and the NumberFormatException of a token that is not a
+// number.
 var (
 	// ErrEmptyStack stands for Java's EmptyStackException.
 	ErrEmptyStack = errors.New("empty stack")

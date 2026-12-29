@@ -68,6 +68,10 @@ func (s *XmpSerializer) SerializeSchema(doc *Document, sc *schema.XMPSchema) *El
 // SerializeFields writes a list of properties below the given element.
 //
 // Port of serializeFields(Document, Element, List, String, String, boolean).
+//
+// Java passes null for the resourceNS of the fields of a structure (PDFBOX-6428),
+// and tests for it. Go has no null string, so the empty string stands for it, as
+// it already does for prefix.
 func (s *XmpSerializer) SerializeFields(doc *Document, parent *Element,
 	fields []xmptype.AbstractField, resourceNS, prefix string, wrapWithProperty bool) {
 	usePrefix := prefix != ""
@@ -79,7 +83,13 @@ func (s *XmpSerializer) SerializeFields(doc *Document, parent *Element,
 				localPrefix = prefix
 			}
 
-			esimple := doc.CreateElement(localPrefix + ":" + field.PropertyName())
+			var esimple *Element
+			if localPrefix != "" {
+				esimple = doc.CreateElement(localPrefix + ":" + field.PropertyName())
+			} else {
+				// PDFBOX-6381: default namespace
+				esimple = doc.CreateElementNS(field.Namespace(), field.PropertyName())
+			}
 			esimple.SetTextContent(field.StringValue())
 			for _, attribute := range field.AllAttributes() {
 				name := attribute.Name()
@@ -93,17 +103,19 @@ func (s *XmpSerializer) SerializeFields(doc *Document, parent *Element,
 				}
 			}
 
-			// PDFBOX-2378: add namespace declaration to the top
-			if field.Prefix() != "" && field.Namespace() != "" {
-				s.rdf.SetAttributeNS(XMLNSNamespace, "xmlns:"+field.Prefix(),
-					field.Namespace())
-			}
+			s.declareNamespace(field)
 
 			parent.AppendChild(esimple)
 
 		case *xmptype.ArrayProperty:
 			// property
-			asimple := doc.CreateElement(field.Prefix() + ":" + field.PropertyName())
+			var asimple *Element
+			if field.Prefix() != "" {
+				asimple = doc.CreateElement(field.Prefix() + ":" + field.PropertyName())
+			} else {
+				// PDFBOX-6381: default namespace
+				asimple = doc.CreateElementNS(field.Namespace(), field.PropertyName())
+			}
 			parent.AppendChild(asimple)
 			// attributes
 			s.fillElementWithAttributes(asimple, field)
@@ -117,28 +129,46 @@ func (s *XmpSerializer) SerializeFields(doc *Document, parent *Element,
 
 		case xmptype.AbstractStructuredType:
 			innerFields := field.AllProperties()
-			// property name attribute
-			listParent := parent
-			if wrapWithProperty {
-				nstructured := doc.CreateElement(resourceNS + ":" + field.PropertyName())
-				parent.AppendChild(nstructured)
-				listParent = nstructured
+			// the property of a schema has the prefix of the schema, a field of a
+			// structure (no resourceNS) its own
+			propertyPrefix := resourceNS
+			if wrapWithProperty && propertyPrefix == "" {
+				propertyPrefix = field.Prefix()
+				s.declareNamespace(field)
 			}
-
-			// element li
-			estructured := doc.CreateElement(
-				xmptype.DefaultRDFPrefix + ":" + xmptype.ListName)
-			listParent.AppendChild(estructured)
+			var estructured *Element
+			switch {
+			case !wrapWithProperty:
+				estructured = doc.CreateElement(
+					xmptype.DefaultRDFPrefix + ":" + xmptype.ListName)
+			case propertyPrefix != "":
+				estructured = doc.CreateElement(propertyPrefix + ":" + field.PropertyName())
+			default:
+				// PDFBOX-6381: default namespace
+				estructured = doc.CreateElementNS(field.Namespace(), field.PropertyName())
+			}
+			parent.AppendChild(estructured)
 			estructured.SetAttribute("rdf:parseType", "Resource")
 
 			// all properties
-			s.SerializeFields(doc, estructured, innerFields, resourceNS, "", true)
+			s.SerializeFields(doc, estructured, innerFields, "", "", true)
 		}
 		// else doesn't happen:
 		// AbstractField is only extended by AbstractSimpleProperty and
 		// AbstractComplexProperty; AbstractComplexProperty is only extended by
 		// AbstractStructuredType and ArrayProperty. And all these are handled
 		// here.
+	}
+}
+
+// declareNamespace adds the namespace declaration of the field to the top.
+//
+// PDFBOX-2378. Port of declareNamespace(AbstractField), which PDFBOX-6428 took
+// out of the simple property's branch, and PDFBOX-6381 made safe for a prefix
+// that is null.
+func (s *XmpSerializer) declareNamespace(field xmptype.AbstractField) {
+	if field.Prefix() != "" && field.Namespace() != "" {
+		s.rdf.SetAttributeNS(XMLNSNamespace, "xmlns:"+field.Prefix(), field.Namespace())
 	}
 }
 

@@ -2871,8 +2871,11 @@ input: every XML fixture in the repository, every simple field of every one of
 the twelve schemas, all seventeen structured types, and fifty-nine date strings.
 130 of the 132 fixture runs are byte-identical or the identical failure message
 once CRLF is normalized to LF; the two that differ are one file,
-`PDFBOX-5835.xml`, which Java cannot serialize at all. What the comparison
-found is in the two lists below.
+`PDFBOX-5835.xml`, which that Java could not serialize at all. What the
+comparison found is in the two lists below. The Java serializer has since
+changed (PDFBOX-6426, PDFBOX-6428, PDFBOX-6381) and the Go changed with it; the
+digests in `deserialization_test.go` are the Java tests' own, and
+`TestEmptyPrefix` holds the one for `PDFBOX-5835.xml`.
 
 ### Deviations from Java
 
@@ -2976,8 +2979,8 @@ and all 72 agree now.
 ### Still open
 
 Nothing in this track. Every `TODO` and `FIXME` in the Go is Java's own, carried
-over with it. Four differences are deliberate and pinned by tests; two of them
-are listed above: the 1582 cutover and the unprefixed property.
+over with it. Three differences are deliberate and pinned by tests; one of them
+is listed above: the 1582 cutover.
 
 ## Track `scratchfile` — the five files slice 0 deferred
 

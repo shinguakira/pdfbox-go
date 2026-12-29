@@ -1,6 +1,7 @@
 package color
 
 import (
+	"errors"
 	"fmt"
 	goimage "image"
 	"math"
@@ -28,12 +29,16 @@ type PDIndexed struct {
 }
 
 var _ PDColorSpace = (*PDIndexed)(nil)
+var _ SpecialColorSpace = (*PDIndexed)(nil)
 
 // NewPDIndexedOfArray reads an indexed colour space out of its array.
 func NewPDIndexedOfArray(indexedArray *cos.Array, resources ResourcesLike) (*PDIndexed, error) {
 	c := &PDIndexed{array: indexedArray}
 	c.initialColor = NewPDColorOfComponents([]float32{0}, c)
 
+	if err := c.checkColorSpace(); err != nil {
+		return nil, err
+	}
 	// don't call getObject(1), we want to pass a reference if possible
 	// to profit from caching (PDFBOX-4149)
 	base, err := CreateOfResources(indexedArray.Get(1), resources)
@@ -41,6 +46,11 @@ func NewPDIndexedOfArray(indexedArray *cos.Array, resources ResourcesLike) (*PDI
 		return nil, err
 	}
 	c.baseColorSpace = base
+	// late check also needed because in case it was a name
+	switch base.(type) {
+	case *PDIndexed, PatternColorSpace:
+		return nil, fmt.Errorf("illegal indexed base colour space: %s", base.Name())
+	}
 	if err := c.readColorTable(); err != nil {
 		return nil, err
 	}
@@ -50,10 +60,29 @@ func NewPDIndexedOfArray(indexedArray *cos.Array, resources ResourcesLike) (*PDI
 	return c, nil
 }
 
+// checkColorSpace is the early check of PDFBOX-6421, needed to avoid a stack
+// overflow.
+//
+// It shall be any device or CIE-based colour space or (PDF 1.3) a Separation or
+// DeviceN space, but shall not be a Pattern space or another Indexed space.
+func (c *PDIndexed) checkColorSpace() error {
+	if c.array.Size() < 4 {
+		return errors.New("The array of an indexed colorspace must have 4 elements")
+	}
+	if obj1, isArray := c.array.GetObject(1).(*cos.Array); isArray && obj1.Size() >= 1 {
+		if obj0, isName := obj1.GetObject(0).(*cos.Name); isName &&
+			(obj0 == cos.Indexed || obj0 == cos.Pattern) {
+			return fmt.Errorf("illegal indexed base colour space: %s", obj0.Name())
+		}
+	}
+	return nil
+}
+
 // NewPDIndexed builds an indexed colour space over the given base.
 //
 // Port of the static PDIndexed.create. Java throws IllegalArgumentException for
-// each of the four checks, which is unchecked, so the port panics.
+// four of its checks, which is unchecked, so the port panics for them. An
+// Indexed or Pattern base is an IOException, which is returned.
 func NewPDIndexed(base PDColorSpace, hival int, lookupData []byte) (*PDIndexed, error) {
 	if base == nil {
 		panic("base must not be null")
@@ -63,6 +92,10 @@ func NewPDIndexed(base PDColorSpace, hival int, lookupData []byte) (*PDIndexed, 
 	}
 	if hival < 0 || hival > 255 {
 		panic(" hival has to be a positive value <= 255")
+	}
+	switch base.(type) {
+	case *PDIndexed, PatternColorSpace:
+		return nil, fmt.Errorf("illegal indexed base colour space: %s", base.Name())
 	}
 	expected := (hival + 1) * base.NumberOfComponents()
 	if len(lookupData) < expected {
@@ -93,6 +126,10 @@ func (c *PDIndexed) COSObject() cos.Base { return c.array }
 
 // Name returns "Indexed".
 func (c *PDIndexed) Name() string { return cos.Indexed.Name() }
+
+// IsSpecialColorSpace marks this as one of the colour spaces that add features
+// to an underlying one.
+func (c *PDIndexed) IsSpecialColorSpace() {}
 
 // NumberOfComponents returns 1: an index.
 func (c *PDIndexed) NumberOfComponents() int { return 1 }

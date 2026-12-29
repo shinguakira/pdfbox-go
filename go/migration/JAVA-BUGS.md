@@ -469,7 +469,7 @@ if (xdefault.getAttribute(XmpConstants.LANG_NAME).getValue().equals(XmpConstants
 
 **What correct would be** treating a missing qualifier as "not the default language", which is what every other reader of an alternative does.
 
-**In the Go** not carried, quite: `languageOf` in `go/xmpbox/schema/xmpschema.go` answers the empty string where the qualifier is absent, so the comparison is false and the walk continues. Panicking on malformed input, in a library that exists to read malformed input, was the worse of the two; the divergence is recorded here.
+**In the Go** fixed. `go/xmpbox/schema/xmpschema.go`, `ReorganizeAltOrder`, reads the qualifier into a local and treats an absent one as not `x-default`, as Apache now does. Tested by `TestSettingALanguageOnAnAlternativeWithoutLang` in `go/xmpbox/xml/javabug52_94_test.go`.
 
 ---
 
@@ -539,7 +539,7 @@ of "org.apache.xmpbox.type.AbstractField.getPrefix()" is null
 
 Reading a document and writing it out again is the module's main use, and for this one it throws an unchecked exception rather than the `XmpSerializationException` its signature declares.
 
-**In the Go** not carried: `Prefix()` answers the empty string where Java answers null, so the test is false and the property is written under its local name. Both halves of the alternative were bad — panicking out of a serializer handed a document that parsed, or writing a name Java never gets to write — and writing it keeps the module usable. `TestSerializingAnUnprefixedPropertyWhereJavaFails` in `go/xmpbox/xml/nullprefix_test.go` pins what the port writes and names this entry.
+**In the Go** fixed. `go/xmpbox/xml/serializer.go`, `SerializeFields`, creates the element of a property with no prefix in its own namespace, so the packet is written with a default namespace declaration on that element, as Apache now does. `Prefix()` answers the empty string where Java answers null. Tested by `TestEmptyPrefix` and `TestPDFBOX5835full` in `go/xmpbox/xml/deserialization_test.go`, which carry the digests of the Java tests, and by `TestSerializingAnUnprefixedProperty` in `go/xmpbox/xml/nullprefix_test.go`.
 
 ---
 
@@ -656,7 +656,7 @@ Nothing catches. The first source whose `close` fails ends the loop, so the sour
 
 **What correct would be** closing all of them and reporting the first failure afterwards — what `IOUtils.closeAndLogException` in the same package exists for.
 
-**In the Go** not carried: `go/pdfio/sequenceread.go`, `SequenceRead.Close`, closes every source, keeps the first error and marks itself closed. Leaking handles to reproduce a `finally` that Java does not have was the worse of the two. Said where it is.
+**In the Go** fixed. `go/pdfio/sequenceread.go`, `SequenceRead.Close`, closes every source with `CloseAndKeepError`, which is `IOUtils.closeAndLogException`, marks itself closed and returns the first error, as Apache now does. Tested by `TestSequenceCloseClosesEverySourceAndReportsTheFirstFailure` in `go/pdfio/sequenceread_test.go`.
 
 ---
 
@@ -941,9 +941,9 @@ Nothing on that stack catches it. `eval` declares `throws IOException` and every
 
 **What correct would be** an `IOException`, which is what the method already says it throws and what every caller on that stack is written for. PDFBox's own convention for malformed content is one level up and explicit: `PDFStreamEngine.operatorException` swallows `MissingResourceException`, `MissingOperandException` and `MissingImageReaderException` so that one bad operator does not end a page. A function that cannot be evaluated is the same kind of defect in the same kind of document, and a shading that cannot paint should leave its pixels alone. Measured on a copy of the Java in this tree with `throw new IOException(` at that throw: `PDFRenderer.renderImage(0, 1)` on `bug_440028542.pdf` returns the 200x200 image, and `Type6ShadingPaint` logs "An error occurred while painting" with that exception.
 
-**In the Go** kept. `go/pdfbox/pdmodel/common/function/pdfunctiontype4.go`, `Eval`, panics with the Java's message and a comment saying the Java throws `IllegalStateException`, which is unchecked -- faithful to the line. `update/sync-original-update`. The panic for too few output values stays where it is, because the Java's `IllegalStateException` stays unchecked and the Java is the specification. What that branch did change is the two failures beside it: `Eval` recovers the panics wrapping `type4.ErrEmptyStack` and `type4.ErrWrongType` and returns them as errors, which is PDFBOX-6320. So a program that runs out of operands, or adds a boolean, now loses its shading where it used to take the page, and a program that leaves too few values still takes the page — the defect this entry is about. The limits of PDFBOX-6362 raise `type4.ErrIllegalState`, which `Eval` returns as an error as well. Tested by `TestEvalWithTooFewOutputValuesStillPanics` in `go/pdfbox/pdmodel/common/function/pdfbox6320_test.go`, beside the two tests that pin the new errors.
+**In the Go** fixed. `go/pdfbox/pdmodel/common/function/pdfunctiontype4.go`, `Eval`, returns an error with the Java's message where the program leaves too few values, as Apache now does, so a short function loses its shading and not the page. Beside it, `Eval` recovers the panics wrapping `type4.ErrEmptyStack` and `type4.ErrWrongType` and returns them as errors, which is PDFBOX-6320, and the limits of PDFBOX-6362 raise `type4.ErrIllegalState`, which `Eval` returns as an error as well. Tested by `TestEvalWithTooFewOutputValuesIsAnError` in `go/pdfbox/pdmodel/common/function/pdfbox6321_test.go`, and by the tests in `pdfbox6320_test.go` that pin the other errors.
 
-It is **not reached on that document**, though, and the reason is a second difference rather than this one: the file's `/Decode` gives the shading's parameter a range of plus and minus `FLT_MAX`, and the port's mesh paints no pixel at all for it, so the function is never asked and the page comes out white where PDFBox's is lost. Evaluating the function directly, on the same document, raises the same error on both sides -- measured with a scratch harness over object `6 0`. So what is untested is the carry: no document is yet known whose mesh the port paints *and* whose function is short, which is what it would take to see the port take a page down the way the Java does.
+It is **not reached on that document**, though, and the reason is a second difference rather than this one: the file's `/Decode` gives the shading's parameter a range of plus and minus `FLT_MAX`, and the port's mesh paints no pixel at all for it, so the function is never asked, where PDFBox asks it and logs the error. The page comes out white on both sides. Evaluating the function directly, on the same document, raises the same error on both sides -- measured with a scratch harness over object `6 0`.
 
 **Upstream** fixed. PDFBOX-6320 (`7611f9329`, 2026-11-19), in the sync of 2026-11-21, wrapped `instructions.execute(context)` in a catch for `EmptyStackException` and `ClassCastException` and rethrows them as `IOException` — the answer this entry asks for, two statements above the throw it is about. PDFBOX-6362 (`803b88270`, 2026-12-03) added `IllegalStateException` to that catch, for the limits it put on the stack, the executed instructions and the nesting inside `execute`. The throw this entry is about is below the `try` block (`PDFunctionType4.java:89`), so the catch did not reach it. `1145ceb70` (PDFBOX-6321, 2026-12-29) then replaced that `IllegalStateException` with an `IOException`.
 
@@ -969,7 +969,7 @@ if (child.getAttribute(XmpConstants.LANG_NAME).getValue().equals(language))
 
 **What correct would be** what those two do: treat an absent qualifier as "not this language".
 
-**In the Go** not carried: `languageOf` in `go/xmpbox/schema/xmpschema.go` answers the empty string for an absent qualifier. The same divergence entry 52 records.
+**In the Go** fixed. `go/xmpbox/schema/xmpschema.go`, `SetUnqualifiedLanguagePropertyValue`, reads the qualifier into a local and skips an item that has none, as Apache now does. Tested by `TestSettingALanguageOnAnAlternativeWithoutLang` in `go/xmpbox/xml/javabug52_94_test.go`.
 
 **Upstream** fixed. Apache `e6071ae77`, PDFBOX-6321, guarded `reorganizeAltOrder` — entry 52 — and left this caller alone. `eddffeada` (svn r1942335) then read the qualifier into a local and skipped an item that has none, at the line this entry quotes. Its git message says PDFBOX-6421; the revision is listed under PDFBOX-6321, in comment 18166578. Measured: `setTitle("fr", "Titre")` on an `rdf:Alt` whose only item has no `xml:lang` raises NullPointerException on the file before that change, and adds the title on the same file with only that change applied. See [`tasks/sync-trunk-2026-12-12.md`](tasks/sync-trunk-2026-12-12.md).
 

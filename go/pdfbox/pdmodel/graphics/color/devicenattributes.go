@@ -48,13 +48,10 @@ func (a *PDDeviceNAttributes) Colorants(resources ResourcesLike) (map[string]*PD
 		if err != nil {
 			return nil, err
 		}
-		// A colorant has to be a Separation; anything else panics, naming the
-		// type it found.
+		// A colorant has to be a Separation.
 		separation, isSeparation := space.(*PDSeparation)
 		if !isSeparation {
-			panic(fmt.Sprintf(
-				"color: the colorant %q of a DeviceN colour space is a %T, not a Separation",
-				name.Name(), space))
+			return nil, fmt.Errorf("Illegal DeviceN colorant: %s", space.Name())
 		}
 		actuals[name.Name()] = separation
 	}
@@ -138,7 +135,15 @@ func (p *PDDeviceNProcess) ColorSpace() (PDColorSpace, error) {
 	if cosColorSpace == nil {
 		return nil, nil // TODO: return a default?
 	}
-	return Create(cosColorSpace)
+	colorspace, err := Create(cosColorSpace)
+	if err != nil {
+		return nil, err
+	}
+	// "which may be any device or CIE-based colour space"
+	if !isCIEBasedColorSpace(colorspace) && !isDeviceColorSpace(colorspace) {
+		return nil, fmt.Errorf("Illegal DeviceN process colorspace: %s", colorspace.Name())
+	}
+	return colorspace, nil
 }
 
 // Components returns the names of the process components.

@@ -1,6 +1,7 @@
 package color
 
 import (
+	"errors"
 	"fmt"
 	goimage "image"
 	"strings"
@@ -38,6 +39,7 @@ type PDDeviceN struct {
 }
 
 var _ PDColorSpace = (*PDDeviceN)(nil)
+var _ SpecialColorSpace = (*PDDeviceN)(nil)
 
 // NewPDDeviceN returns an empty DeviceN colour space.
 func NewPDDeviceN() *PDDeviceN {
@@ -54,11 +56,18 @@ func NewPDDeviceN() *PDDeviceN {
 func NewPDDeviceNOfArray(deviceN *cos.Array, resources ResourcesLike) (*PDDeviceN, error) {
 	c := &PDDeviceN{array: deviceN}
 
-	alternate, err := CreateOfResources(deviceN.GetObject(deviceNAlternateCS), resources)
+	if err := c.checkAlternateColorSpace(); err != nil {
+		return nil, err
+	}
+	// don't call getObject(), we want to pass a reference if possible to profit from caching
+	alternate, err := CreateOfResources(deviceN.Get(deviceNAlternateCS), resources)
 	if err != nil {
 		return nil, err
 	}
 	c.alternateColorSpace = alternate
+	if _, isSpecial := alternate.(SpecialColorSpace); isSpecial {
+		return nil, fmt.Errorf("Illegal DeviceN alternate colorspace: %s", alternate.Name())
+	}
 
 	tint, err := function.NewPDFunction(deviceN.GetObject(deviceNTintTransform))
 	if err != nil {
@@ -67,15 +76,15 @@ func NewPDDeviceNOfArray(deviceN *cos.Array, resources ResourcesLike) (*PDDevice
 	c.tintTransform = tint
 
 	if deviceN.Size() > deviceNAttributes {
-		// The fifth entry has to be a dictionary; anything else panics, naming the
-		// type it found.
-		entry := deviceN.GetObject(deviceNAttributes)
-		attributes, isDictionary := entry.(*cos.Dictionary)
-		if !isDictionary {
-			panic(fmt.Sprintf(
-				"color: the attributes of a DeviceN colour space are a %T, not a dictionary", entry))
+		// The fifth entry is the attributes, if it is a dictionary; anything else
+		// is left out.
+		switch entry := deviceN.GetObject(deviceNAttributes).(type) {
+		case *cos.Dictionary:
+			c.attributes = NewPDDeviceNAttributesOfDictionary(entry)
+		case *cos.Stream:
+			// COSStream is a COSDictionary in Java, so it takes the same branch.
+			c.attributes = NewPDDeviceNAttributesOfDictionary(&entry.Dictionary)
 		}
-		c.attributes = NewPDDeviceNAttributesOfDictionary(attributes)
 	}
 
 	if err := c.initColorConversionCache(resources); err != nil {
@@ -90,6 +99,28 @@ func NewPDDeviceNOfArray(deviceN *cos.Array, resources ResourcesLike) (*PDDevice
 	}
 	c.initialColor = NewPDColorOfComponents(initial, c)
 	return c, nil
+}
+
+// checkAlternateColorSpace is the early check of PDFBOX-6421, needed to avoid a
+// stack overflow.
+//
+// The alternateSpace parameter shall be an array or name object that identifies
+// the alternate colour space, which may be any device or CIE-based colour space
+// but may not be another special colour space (Pattern, Indexed, Separation, or
+// DeviceN).
+func (c *PDDeviceN) checkAlternateColorSpace() error {
+	if c.array.Size() != 4 && c.array.Size() != 5 {
+		return errors.New("The array of a DeviceN colorspace must have 4 or 5 elements")
+	}
+	if obj2, isArray := c.array.GetObject(deviceNAlternateCS).(*cos.Array); isArray &&
+		obj2.Size() >= 1 {
+		if obj0, isName := obj2.GetObject(0).(*cos.Name); isName &&
+			(obj0 == cos.Indexed || obj0 == cos.Pattern ||
+				obj0 == cos.Separation || obj0 == cos.DeviceN) {
+			return fmt.Errorf("Illegal DeviceN alternate colorspace: %s", obj0.Name())
+		}
+	}
+	return nil
 }
 
 // initColorConversionCache initializes the color conversion cache.
@@ -385,6 +416,10 @@ func (c *PDDeviceN) IsNChannel() bool {
 	return c.attributes != nil && c.attributes.IsNChannel()
 }
 
+// IsSpecialColorSpace marks this as one of the colour spaces that add features
+// to an underlying one.
+func (c *PDDeviceN) IsSpecialColorSpace() {}
+
 // Name returns "DeviceN".
 func (c *PDDeviceN) Name() string { return cos.DeviceN.Name() }
 
@@ -437,7 +472,7 @@ func (c *PDDeviceN) SetAttributes(attributes *PDDeviceNAttributes) {
 // AlternateColorSpace returns the colour space the tint transform paints into.
 func (c *PDDeviceN) AlternateColorSpace() (PDColorSpace, error) {
 	if c.alternateColorSpace == nil {
-		alternate, err := Create(c.array.GetObject(deviceNAlternateCS))
+		alternate, err := Create(c.array.Get(deviceNAlternateCS))
 		if err != nil {
 			return nil, err
 		}

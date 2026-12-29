@@ -60,8 +60,8 @@ func (f *PDFunctionType4) Eval(input []float32) ([]float32, error) {
 	// already handles; before that commit they went past all of them. So does
 	// the IllegalStateException of the limits on the nesting, the executed
 	// instructions and the stack (PDFBOX-6362). The unchecked failures upstream
-	// left alone still do: `rangecheck`, a negative `sqrt`, an unknown operator,
-	// a token that is not a number, and the too few output values below.
+	// left alone still do: `rangecheck`, a negative `sqrt`, an unknown operator
+	// and a token that is not a number.
 	if err := executeType4(f.instructions, context); err != nil {
 		return nil, err
 	}
@@ -70,10 +70,11 @@ func (f *PDFunctionType4) Eval(input []float32) ([]float32, error) {
 	numberOfOutputValues := f.NumberOfOutputParameters()
 	numberOfActualOutputValues := context.Size()
 	if numberOfActualOutputValues < numberOfOutputValues {
-		// Java throws IllegalStateException, which is unchecked.
-		panic(fmt.Sprintf("The type 4 function returned %d values but the Range entry "+
+		// PDFBOX-6321: an IOException, since 1145ceb70; it was an
+		// IllegalStateException, which no caller is written for.
+		return nil, fmt.Errorf("The type 4 function returned %d values but the Range entry "+
 			"indicates that %d values be returned.",
-			numberOfActualOutputValues, numberOfOutputValues))
+			numberOfActualOutputValues, numberOfOutputValues)
 	}
 	outputValues := make([]float32, numberOfOutputValues)
 	for i := numberOfOutputValues - 1; i >= 0; i-- {

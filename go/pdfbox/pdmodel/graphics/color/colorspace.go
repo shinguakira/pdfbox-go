@@ -131,6 +131,26 @@ func (c PDDeviceColorSpace) COSObject() cos.Base { return cos.GetPDFName(c.name)
 // String returns the Java toString form, which is the name.
 func (c PDDeviceColorSpace) String() string { return c.name }
 
+// isDeviceColorSpace is Java's instanceof PDDeviceColorSpace, which is
+// DeviceGray, DeviceRGB and DeviceCMYK.
+func isDeviceColorSpace(cs PDColorSpace) bool {
+	switch cs.(type) {
+	case *PDDeviceGray, *PDDeviceRGB, *PDDeviceCMYK:
+		return true
+	}
+	return false
+}
+
+// isCIEBasedColorSpace is Java's instanceof PDCIEBasedColorSpace, which is
+// CalGray, CalRGB, Lab and ICCBased.
+func isCIEBasedColorSpace(cs PDColorSpace) bool {
+	switch cs.(type) {
+	case *PDCalGray, *PDCalRGB, *PDLab, *PDICCBased:
+		return true
+	}
+	return false
+}
+
 // SpecialColorSpace marks a colour space that adds features or properties to
 // an underlying one.
 //
