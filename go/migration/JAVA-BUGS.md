@@ -64,7 +64,7 @@ Where each one stands on both sides, as `fixed`, `partial` or `not`. Entry 51 al
 | 67 | fixed `486f6bb85` PDFBOX-6321 | fixed `28fb68e44` `8a16257cb` | `RandomAccessReadView.rewind` checks nothing, and reads outside the view |
 | 68 | fixed `1f3087ce7` PDFBOX-6321 | fixed `2b0a0860b` | The default `available()` has no lower bound, and answers a negative count |
 | 69 | fixed `ffe276a18` PDFBOX-6389 | fixed `6d3d5f3bd` | A write at an exact chunk boundary lands on the first byte of the chunk |
-| 70 | not | not | [`SequenceRandomAccessRead` checks the list it was given, not the list it keeps](#70-sequencerandomaccessread-checks-the-list-it-was-given-not-the-list-it-keeps) |
+| 70 | fixed `602b1bc0a` PDFBOX-6321 | not | [`SequenceRandomAccessRead` checks the list it was given, not the list it keeps](#70-sequencerandomaccessread-checks-the-list-it-was-given-not-the-list-it-keeps) |
 | 71 | fixed `f085c3c44` `ff6b558f5` PDFBOX-6321 | fixed `e8a5b77de` | [`SequenceRandomAccessRead.close` leaks every source after the first failure](#71-sequencerandomaccessreadclose-leaks-every-source-after-the-first-failure) |
 | 72 | fixed `efa454ee0` PDFBOX-6372 | fixed `4e7f0d705` | `ScratchFile.close` walks the buffer list without the lock the list has |
 | 73 | fixed `fd54bdb30` PDFBOX-6321 | not | [`RandomAccessReadMemoryMappedFile` leaks its channel on a file it refuses](#73-randomaccessreadmemorymappedfile-leaks-its-channel-on-a-file-it-refuses) |
@@ -632,7 +632,7 @@ The filter builds a new list and leaves the argument as it was, so the check say
 
 **In the Go** not carried: `go/pdfio/sequenceread.go`, `NewSequenceRead`, checks the sources left after filtering and answers "empty list" when there are none. An index panic for an input the constructor already has an error for was the worse of the two. Said where it is.
 
-**Upstream** not fixed. `eae91d0e9` (PDFBOX-6321, 2026-12-05) moved the check from before the filter to after it and left it testing `randomAccessReadList`. The filter does not change that list, so the check answers the same in either place, and the constructor answers every input as it did before the move: measured on the constructor from before it and on the one in this tree, the six inputs above give the same six answers. `f085c3c44`, `88e192e1c` and `ff6b558f5`, the three commits to the file since, did not touch the constructor.
+**Upstream** fixed. `602b1bc0a` (PDFBOX-6321, 2026-12-30) changed that line to `if (readerList.isEmpty())`, the one **What correct would be** gives, and touched no other line of the file. Before it, `eae91d0e9` (PDFBOX-6321, 2026-12-05) had moved the check from before the filter to after it and left it testing `randomAccessReadList`. The filter does not change that list, so the check answered the same in either place, and the constructor answered every input as it did before the move: measured on the constructor from before it and on the one in this tree, the six inputs above gave the same six answers. `f085c3c44`, `88e192e1c` and `ff6b558f5`, the three commits to the file between the two, did not touch the constructor.
 
 ---
 
