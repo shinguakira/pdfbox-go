@@ -1,6 +1,8 @@
 package pdmodel
 
 import (
+	"fmt"
+
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/cos"
 	"github.com/shinguakira/pdfbox-go/go/pdfbox/pdmodel/graphics/color"
 )
@@ -26,30 +28,24 @@ type colorSpaceCache interface {
 
 // ColorSpace returns the colour space resource with the given name.
 //
-// Port of getColorSpace(COSName).
+// Port of getColorSpace(COSName). A name that leads back to itself while its
+// colour space is being created, through other names or through the array of a
+// colour space, is an error.
 func (r *PDResources) ColorSpace(name *cos.Name) (color.PDColorSpace, error) {
-	return r.ColorSpaceOfName(name, false)
-}
-
-// ColorSpaceOfName returns the colour space resource with the given name.
-//
-// Port of getColorSpace(COSName, boolean), which is for PDFBox internal use
-// only; others should use ColorSpace. wasDefault says whether the current
-// colour space was reached through a default colour space.
-func (r *PDResources) ColorSpaceOfName(name *cos.Name, wasDefault bool) (color.PDColorSpace, error) {
 	indirect := r.getIndirect(cos.ColorSpace, name)
 	if cached := r.CachedColorSpace(indirect); cached != nil {
 		return cached, nil
 	}
 
-	// get the instance
-	var colorSpace color.PDColorSpace
-	var err error
-	if object := r.get(cos.ColorSpace, name); object != nil {
-		colorSpace, err = color.CreateWithResources(object, r, wasDefault)
-	} else {
-		colorSpace, err = color.CreateWithResources(name, r, wasDefault)
+	if r.IsCreatingColorSpace(name) {
+		return nil, fmt.Errorf("Recursion in color space: %s", name.Name())
 	}
+	if r.pendingColorSpaces == nil {
+		r.pendingColorSpaces = map[*cos.Name]struct{}{}
+	}
+	r.pendingColorSpaces[name] = struct{}{}
+
+	colorSpace, err := r.createColorSpace(name)
 	if err != nil {
 		return nil, err
 	}
@@ -68,6 +64,27 @@ func (r *PDResources) ColorSpaceOfName(name *cos.Name, wasDefault bool) (color.P
 		r.CacheColorSpace(indirect, colorSpace)
 	}
 	return colorSpace, nil
+}
+
+// createColorSpace is the try block of getColorSpace: the name stays pending
+// for as long as it runs, however it ends.
+func (r *PDResources) createColorSpace(name *cos.Name) (color.PDColorSpace, error) {
+	defer delete(r.pendingColorSpaces, name)
+
+	// get the instance
+	if object := r.get(cos.ColorSpace, name); object != nil {
+		return color.CreateOfResources(object, r)
+	}
+	return color.CreateOfResources(name, r)
+}
+
+// IsCreatingColorSpace reports whether the colour space of the given name is
+// being created right now. This method is for PDFBox internal use only.
+//
+// Port of isCreatingColorSpace.
+func (r *PDResources) IsCreatingColorSpace(name *cos.Name) bool {
+	_, pending := r.pendingColorSpaces[name]
+	return pending
 }
 
 // CachedColorSpace returns the colour space cached for the given indirect

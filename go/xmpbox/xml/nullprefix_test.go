@@ -2,8 +2,9 @@ package xml_test
 
 // What the serializer does with a property whose element had no prefix.
 //
-// Not a case in DomXmpParserTest, which only parses PDFBOX-5835. Serializing
-// what it parses is where Java and the port part company, and this pins it. See
+// Not a port of a Java test. DomXmpParserTest.testPDFBox5835 only parses
+// PDFBOX-5835, and DeserializationTest.testEmptyPrefix pins what is written back
+// by its digest alone; this reads the same output as text. See
 // migration/JAVA-BUGS.md 59 and the track's section in migration/STATUS.md.
 
 import (
@@ -11,21 +12,22 @@ import (
 	"testing"
 )
 
-// TestSerializingAnUnprefixedPropertyWhereJavaFails writes back the packet
-// PDFBOX-5835 is about, whose pdfaExtension properties are written without a
-// prefix.
+// TestSerializingAnUnprefixedProperty writes back the packet PDFBOX-5835 is
+// about, whose pdfaExtension properties are written without a prefix.
 //
-// Java's serializeFields reads `field.getPrefix().isEmpty()` on a prefix that
-// is null for such a property and raises NullPointerException, so the packet
-// cannot be written at all. The port's prefix is the empty string, so it writes
-// the element under its local name.
-func TestSerializingAnUnprefixedPropertyWhereJavaFails(t *testing.T) {
+// Java's serializeFields read `field.getPrefix().isEmpty()` on a prefix that is
+// null for such a property, and raised NullPointerException, so the packet could
+// not be written at all. PDFBOX-6381 (47de90fee) creates the element in its own
+// namespace instead, and the output carries that namespace as a default
+// declaration on it. The port writes the same: its prefix is the empty string
+// where Java's is null.
+func TestSerializingAnUnprefixedProperty(t *testing.T) {
 	metadata := parseFixture(t, "org/apache/xmpbox/xml/PDFBOX-5835.xml")
 	written := string(serialized(t, metadata))
 
 	for _, want := range []string{
-		"<schemas>",
-		"<schema>Some Schema</schema>",
+		`<schemas xmlns="http://www.aiim.org/pdfa/ns/extension/">`,
+		`<schema xmlns="http://www.aiim.org/pdfa/ns/schema#">Some Schema</schema>`,
 	} {
 		if !strings.Contains(written, want) {
 			t.Errorf("serialized packet does not hold %q:\n%s", want, written)

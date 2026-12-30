@@ -1080,7 +1080,7 @@ func (p *DomXmpParser) tryParseAttributesAsProperties(tm *xmptype.TypeMapping, l
 	ast xmptype.AbstractStructuredType, pm *xmptype.PropertiesDescription,
 	qName xmptype.QName) (xmptype.AbstractStructuredType, error) {
 	for _, attr := range liElement.Attributes() {
-		if XMLNSAttribute == attr.Prefix() || XMLNamespace == attr.NamespaceURI() ||
+		if XMLNSNamespace == attr.NamespaceURI() || XMLNamespace == attr.NamespaceURI() ||
 			xmptype.DefaultRDFPrefix == attr.Prefix() {
 			// do nothing
 			continue

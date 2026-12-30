@@ -1,6 +1,7 @@
 package color
 
 import (
+	"errors"
 	"fmt"
 	goimage "image"
 	"math"
@@ -31,6 +32,7 @@ type PDSeparation struct {
 }
 
 var _ PDColorSpace = (*PDSeparation)(nil)
+var _ SpecialColorSpace = (*PDSeparation)(nil)
 
 // NewPDSeparation returns an empty separation colour space.
 func NewPDSeparation() *PDSeparation {
@@ -50,11 +52,18 @@ func NewPDSeparationOfArray(separation *cos.Array,
 	c := &PDSeparation{array: separation}
 	c.initialColor = NewPDColorOfComponents([]float32{1}, c)
 
-	alternate, err := CreateOfResources(separation.GetObject(separationAlternateCS), resources)
+	if err := c.checkAlternateColorSpace(); err != nil {
+		return nil, err
+	}
+	// don't call getObject(), we want to pass a reference if possible to profit from caching
+	alternate, err := CreateOfResources(separation.Get(separationAlternateCS), resources)
 	if err != nil {
 		return nil, err
 	}
 	c.alternateColorSpace = alternate
+	if _, isSpecial := alternate.(SpecialColorSpace); isSpecial {
+		return nil, fmt.Errorf("Illegal separation alternate colorspace: %s", alternate.Name())
+	}
 
 	tint, err := function.NewPDFunction(separation.GetObject(separationTintTransform))
 	if err != nil {
@@ -72,8 +81,34 @@ func NewPDSeparationOfArray(separation *cos.Array,
 	return c, nil
 }
 
+// checkAlternateColorSpace is the early check of PDFBOX-6421, needed to avoid a
+// stack overflow.
+//
+// The alternateSpace parameter shall be an array or name object that identifies
+// the alternate colour space, which may be any device or CIE-based colour space
+// but may not be another special colour space (Pattern, Indexed, Separation, or
+// DeviceN).
+func (c *PDSeparation) checkAlternateColorSpace() error {
+	if c.array.Size() < 4 {
+		return errors.New("The array of a separation colorspace must have 4 elements")
+	}
+	if obj2, isArray := c.array.GetObject(separationAlternateCS).(*cos.Array); isArray &&
+		obj2.Size() >= 1 {
+		if obj0, isName := obj2.GetObject(0).(*cos.Name); isName &&
+			(obj0 == cos.Indexed || obj0 == cos.Pattern ||
+				obj0 == cos.Separation || obj0 == cos.DeviceN) {
+			return fmt.Errorf("Illegal separation alternate colorspace: %s", obj0.Name())
+		}
+	}
+	return nil
+}
+
 // COSObject returns the array below this colour space.
 func (c *PDSeparation) COSObject() cos.Base { return c.array }
+
+// IsSpecialColorSpace marks this as one of the colour spaces that add features
+// to an underlying one.
+func (c *PDSeparation) IsSpecialColorSpace() {}
 
 // Name returns "Separation".
 func (c *PDSeparation) Name() string { return cos.Separation.Name() }

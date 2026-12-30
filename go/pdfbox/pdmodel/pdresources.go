@@ -34,6 +34,13 @@ type PDResources struct {
 	// directFontCache holds the fonts of resources written out directly rather
 	// than as an indirect object, which the shared cache cannot key on.
 	directFontCache map[*cos.Name]font.PDFont
+
+	// pendingColorSpaces holds the names of the colour spaces being created
+	// right now, which is how a name that leads back to itself is noticed. It is
+	// Java's HashSet<COSName>; names are interned, so the pointer is the key
+	// that Java's equals would compare. It is allocated when the first colour
+	// space is created.
+	pendingColorSpaces map[*cos.Name]struct{}
 }
 
 var _ common.COSObjectable = (*PDResources)(nil)

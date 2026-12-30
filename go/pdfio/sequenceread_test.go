@@ -255,3 +255,61 @@ func TestSequenceSkipsEmptySources(t *testing.T) {
 		t.Fatalf("Read = %q, want %q", got, "abcd")
 	}
 }
+
+// closeFailing is a source that reads like the ReadBuffer it wraps and whose
+// Close fails, and counts how often it was asked to.
+type closeFailing struct {
+	*ReadBuffer
+	err   error
+	calls int
+}
+
+func (c *closeFailing) Close() error {
+	c.calls++
+	return c.err
+}
+
+// TestSequenceCloseClosesEverySourceAndReportsTheFirstFailure is JAVA-BUGS.md
+// 71, which PDFBOX-6321 fixed in two steps: f085c3c44 closes each source with
+// IOUtils.closeAndLogException, so a failing source no longer stops the loop,
+// and ff6b558f5 throws the first failure once the last source is closed.
+//
+// The Java suite does not test the failing case, so the expectations are read
+// off close() itself: every source is closed once, the first failure is the one
+// reported, the sequence is closed, and a second close does nothing.
+func TestSequenceCloseClosesEverySourceAndReportsTheFirstFailure(t *testing.T) {
+	first := errors.New("first close failure")
+	third := errors.New("third close failure")
+	sources := []*closeFailing{
+		{ReadBuffer: NewReadBufferBytes([]byte("one")), err: first},
+		{ReadBuffer: NewReadBufferBytes([]byte("two"))},
+		{ReadBuffer: NewReadBufferBytes([]byte("three")), err: third},
+	}
+	s, err := NewSequenceRead([]RandomAccessRead{sources[0], sources[1], sources[2]})
+	if err != nil {
+		t.Fatalf("NewSequenceRead: %v", err)
+	}
+
+	if err := s.Close(); !errors.Is(err, first) {
+		t.Errorf("Close = %v, want the first failure %v", err, first)
+	}
+	for i, source := range sources {
+		if source.calls != 1 {
+			t.Errorf("source %d was closed %d times, want 1", i, source.calls)
+		}
+	}
+	if !s.IsClosed() {
+		t.Error("IsClosed() = false after Close, want true")
+	}
+
+	// a retry closes nothing again and reports nothing
+	if err := s.Close(); err != nil {
+		t.Errorf("second Close = %v, want nil", err)
+	}
+	for i, source := range sources {
+		if source.calls != 1 {
+			t.Errorf("after the second Close, source %d was closed %d times, want 1",
+				i, source.calls)
+		}
+	}
+}

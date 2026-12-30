@@ -20,8 +20,12 @@ type ResourcesLike interface {
 	// resources.
 	HasColorSpace(name *cos.Name) bool
 
-	// ColorSpaceOfName returns the colour space of the given name.
-	ColorSpaceOfName(name *cos.Name, wasDefault bool) (PDColorSpace, error)
+	// IsCreatingColorSpace reports whether the colour space of the given name
+	// is being created right now.
+	IsCreatingColorSpace(name *cos.Name) bool
+
+	// ColorSpace returns the colour space of the given name.
+	ColorSpace(name *cos.Name) (PDColorSpace, error)
 
 	// CachedColorSpace returns the colour space cached for the given indirect
 	// object, or nil where there is none or there is no cache.
@@ -59,7 +63,7 @@ var ErrColorSpaceNotPorted = errors.New("color: colour space is not ported yet")
 // Port of PDColorSpace.create(COSBase). Abbreviated device color names are not
 // supported here, please replace them first.
 func Create(colorSpace cos.Base) (PDColorSpace, error) {
-	return CreateWithResources(colorSpace, nil, false)
+	return CreateOfResources(colorSpace, nil)
 }
 
 // CreateOfResources returns the colour space the given COS object names,
@@ -67,25 +71,15 @@ func Create(colorSpace cos.Base) (PDColorSpace, error) {
 //
 // Port of PDColorSpace.create(COSBase, PDResources).
 func CreateOfResources(colorSpace cos.Base, resources ResourcesLike) (PDColorSpace, error) {
-	return CreateWithResources(colorSpace, resources, false)
-}
-
-// CreateWithResources is Java's three argument create, which is for PDFBox
-// internal use only; others should use CreateOfResources.
-//
-// wasDefault says whether the current colour space was reached through a
-// default colour space, which stops the lookup recursing into itself.
-func CreateWithResources(colorSpace cos.Base, resources ResourcesLike,
-	wasDefault bool) (PDColorSpace, error) {
 	switch space := colorSpace.(type) {
 	case *cos.Object:
 		return createFromCOSObject(space, resources)
 
 	case *cos.Name:
-		return createFromName(space, resources, wasDefault)
+		return createFromName(space, resources)
 
 	case *cos.Array:
-		return createFromArray(space, resources, wasDefault)
+		return createFromArray(space, resources)
 
 	case *cos.Dictionary:
 		if !space.ContainsKey(cos.ColorSpace) {
@@ -98,13 +92,12 @@ func CreateWithResources(colorSpace cos.Base, resources ResourcesLike,
 			return nil, fmt.Errorf("Recursion in colorspace: %v points to itself",
 				space.GetItem(cos.ColorSpace))
 		}
-		return CreateWithResources(base, resources, wasDefault)
+		return CreateOfResources(base, resources)
 	}
 	return nil, fmt.Errorf("Expected a name or array but got: %v", colorSpace)
 }
 
-func createFromName(name *cos.Name, resources ResourcesLike,
-	wasDefault bool) (PDColorSpace, error) {
+func createFromName(name *cos.Name, resources ResourcesLike) (PDColorSpace, error) {
 	// default color spaces
 	if resources != nil {
 		var defaultName *cos.Name
@@ -117,8 +110,19 @@ func createFromName(name *cos.Name, resources ResourcesLike,
 			defaultName = cos.DefaultGray
 		}
 
-		if defaultName != nil && resources.HasColorSpace(defaultName) && !wasDefault {
-			return resources.ColorSpaceOfName(defaultName, true)
+		if defaultName != nil && resources.HasColorSpace(defaultName) &&
+			!resources.IsCreatingColorSpace(defaultName) {
+			// "Any colour space other than a Lab, Indexed, or Pattern colour space may be used"
+			cs, err := resources.ColorSpace(defaultName)
+			if err != nil {
+				return nil, err
+			}
+			switch cs.(type) {
+			// Java tests instanceof PDPattern, which here is PatternColorSpace.
+			case *PDLab, *PDIndexed, PatternColorSpace:
+				return nil, fmt.Errorf("Invalid default colorSpace: %s", cs.Name())
+			}
+			return cs, nil
 		}
 	}
 
@@ -137,13 +141,12 @@ func createFromName(name *cos.Name, resources ResourcesLike,
 		if !resources.HasColorSpace(name) {
 			return nil, fmt.Errorf("%w: Missing color space: %s", ErrMissingResource, name.Name())
 		}
-		return resources.ColorSpaceOfName(name, false)
+		return resources.ColorSpace(name)
 	}
 	return nil, fmt.Errorf("%w: Unknown color space: %s", ErrMissingResource, name.Name())
 }
 
-func createFromArray(array *cos.Array, resources ResourcesLike,
-	wasDefault bool) (PDColorSpace, error) {
+func createFromArray(array *cos.Array, resources ResourcesLike) (PDColorSpace, error) {
 	if array.IsEmpty() {
 		return nil, errors.New("Colorspace array is empty")
 	}
@@ -174,29 +177,34 @@ func createFromArray(array *cos.Array, resources ResourcesLike,
 		if array.Size() == 1 {
 			return patternColorSpaceOf(resources, nil)
 		}
+		// uncolored pattern colorspace
+		underlyingBase := array.GetObject(1)
+		if underlyingArray, isArray := underlyingBase.(*cos.Array); isArray &&
+			underlyingArray.Size() >= 1 && underlyingArray.GetObject(0) == cos.Base(cos.Pattern) {
+			return nil, errors.New("illegal underlying colour space for Pattern: Pattern")
+		}
 		// Java reads the entry with get rather than getObject, so an indirect
 		// underlying colour space reaches create as a COSObject.
 		//
 		// It also builds it with the one-argument create, which passes no
 		// resources on, so an underlying colour space given as a resource name
-		// could not be resolved. The resources go with it here, as they do in
-		// the indexed, separation and DeviceN recursions above. See
-		// migration/JAVA-BUGS.md 51.
-		underlying, err := CreateWithResources(array.Get(1), resources, wasDefault)
+		// cannot be resolved. Ported as written: migration/JAVA-BUGS.md 51
+		// records why that is not treated as a bug.
+		underlying, err := Create(array.Get(1))
 		if err != nil {
 			return nil, err
 		}
 		return patternColorSpaceOf(resources, underlying)
 	case cos.DeviceCMYK, cos.DeviceRGB, cos.DeviceGray:
 		// not allowed in an array, but we sometimes encounter these regardless
-		return createFromName(name, resources, wasDefault)
+		return createFromName(name, resources)
 	}
 	return nil, fmt.Errorf("Invalid color space kind: %s", name.Name())
 }
 
 func createFromCOSObject(colorSpace *cos.Object, resources ResourcesLike) (PDColorSpace, error) {
 	if resources == nil {
-		return CreateWithResources(colorSpace.Object(), nil, false)
+		return Create(colorSpace.Object())
 	}
 	if cached := resources.CachedColorSpace(colorSpace); cached != nil {
 		return cached, nil

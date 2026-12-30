@@ -616,3 +616,30 @@ func TestNamespaceInRoot(t *testing.T) {
 </x:xmpmeta><?xpacket end='w'?>`
 	assertUAPart(t, parse(t, s))
 }
+
+// TestStructureWithOwnDefaultNS covers PDFBOX-6381: a structure that declares
+// its own default namespace, with xmlns= on its element. The declaration was
+// read as a property of the structure, and strict parsing refused it.
+func TestStructureWithOwnDefaultNS(t *testing.T) {
+	// XMP by Claude Sonnet 5.6
+	s := `<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+         xmlns:stRef="http://ns.adobe.com/xap/1.0/sType/ResourceRef#">
+  <rdf:Description rdf:about="">
+    <DerivedFrom xmlns="http://ns.adobe.com/xap/1.0/mm/" rdf:parseType="Resource">
+      <stRef:instanceID>1</stRef:instanceID>
+    </DerivedFrom>
+  </rdf:Description>
+</rdf:RDF>
+<?xpacket end="w"?>`
+	xmp := parse(t, s)
+	mm := xmp.XMPMediaManagementSchema()
+	if mm == nil {
+		t.Fatal("XMPMediaManagementSchema() = nil")
+	}
+	derivedFrom := mm.DerivedFromProperty()
+	if derivedFrom == nil {
+		t.Fatal("DerivedFromProperty() = nil")
+	}
+	equal(t, "InstanceID()", derivedFrom.InstanceID(), "1")
+}

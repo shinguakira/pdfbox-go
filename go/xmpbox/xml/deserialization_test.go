@@ -42,8 +42,20 @@ func TestMain(m *testing.M) {
 // Port of DeserializationTest.checkTransform. Java normalizes CRLF to LF before
 // hashing, because its transformer writes the platform's line separator; the
 // port always writes LF, so the digests are over the same bytes.
+//
+// Java reads the packet back with the test's own xdb, which a case may have set
+// to lenient first. checkTransformWith takes that parser; checkTransform is for
+// the cases that leave it as it was made.
 func checkTransform(t *testing.T, metadata *xmpbox.XMPMetadata, expected string,
 	expectedSchemaCount int) {
+	t.Helper()
+	checkTransformWith(t, xmpxml.NewDomXmpParser(), metadata, expected, expectedSchemaCount)
+}
+
+// checkTransformWith is checkTransform with the parser that reads the packet
+// back.
+func checkTransformWith(t *testing.T, xdb *xmpxml.DomXmpParser, metadata *xmpbox.XMPMetadata,
+	expected string, expectedSchemaCount int) {
 	t.Helper()
 	var baos bytes.Buffer
 	noError(t, "Serialize", xmpxml.NewXmpSerializer().Serialize(metadata, &baos, true))
@@ -53,7 +65,7 @@ func checkTransform(t *testing.T, metadata *xmpbox.XMPMetadata, expected string,
 	if result != expected {
 		t.Errorf("digest = %s, want %s\noutput:\n%s", result, expected, replaced)
 	}
-	xmp, err := xmpxml.NewDomXmpParser().ParseBytes(baos.Bytes())
+	xmp, err := xdb.ParseBytes(baos.Bytes())
 	noError(t, "parse", err)
 	if got := len(xmp.AllSchemas()); got != expectedSchemaCount {
 		t.Errorf("AllSchemas() held %d schemas, want %d", got, expectedSchemaCount)
@@ -87,14 +99,14 @@ func TestStructuredRecursive(t *testing.T) {
 	// not valid XMP according to the PDFLib free XMP validator
 	metadata := parseFixture(t, "org/apache/xmpbox/parser/structured_recursive.xml")
 	checkTransform(t, metadata,
-		"62495942572014793625872774972947435765670563107818217447706375288846297812281",
+		"90038777076745717257890054206348011916357471547890540999606661372415263196664",
 		len(metadata.AllSchemas()))
 }
 
 func TestEmptyLi(t *testing.T) {
 	metadata := parseFixture(t, "org/apache/xmpbox/parser/empty_list.xml")
 	checkTransform(t, metadata,
-		"95754993383010030299848397520773287413798669761891751126809013411187892693280",
+		"111688626783540452923240282608150534731245537122280154732403312483295219710775",
 		len(metadata.AllSchemas()))
 }
 
@@ -203,7 +215,7 @@ func TestIsartorStyleWithThumbs(t *testing.T) {
 		"[mailto=TextType:john@acme.com]")
 
 	checkTransform(t, metadata,
-		"64755266855514150823517184659364700851455308334441170957883187622624192802093",
+		"81895246961328143278751715248459898677570078916121147283379244662609192010754",
 		len(metadata.AllSchemas()))
 }
 
@@ -362,4 +374,126 @@ func TestEmptyDate(t *testing.T) {
 	checkTransform(t, metadata,
 		"19030153876683461724958694183980892665426846590791273142114566290124997390122",
 		len(metadata.AllSchemas()))
+}
+
+func TestEmptyPrefix(t *testing.T) {
+	metadata := parseFixture(t, "org/apache/xmpbox/xml/PDFBOX-5835.xml")
+	checkTransform(t, metadata,
+		"76342288951380061561202214589873663091763541862780996172492623482850733867723",
+		len(metadata.AllSchemas()))
+}
+
+func TestPDFBOX5835full(t *testing.T) {
+	// ZUGFeRD format schemata are apache licensed
+	// https://www.ferd-net.de/en/ueber-uns/ressourcen-1/veroeffentlichungen/disclaimer-and-rights-of-use-zugferd
+	xmpmeta := `<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<?xpacket begin="` + bom + `" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="FIS/xee">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+ <rdf:Description xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/">
+   <pdfaid:part>3</pdfaid:part>
+   <pdfaid:conformance>A</pdfaid:conformance>
+  </rdf:Description>
+  <rdf:Description xmlns:pdfaExtension="http://www.aiim.org/pdfa/ns/extension/" xmlns:pdfaField="http://www.aiim.org/pdfa/ns/field#" xmlns:pdfaProperty="http://www.aiim.org/pdfa/ns/property#" xmlns:pdfaSchema="http://www.aiim.org/pdfa/ns/schema#" xmlns:pdfaType="http://www.aiim.org/pdfa/ns/type#" rdf:about=""/>
+  <rdf:Description>
+   <schemas xmlns="http://www.aiim.org/pdfa/ns/extension/">
+    <rdf:Bag>
+     <rdf:li rdf:parseType="Resource">
+      <schema xmlns="http://www.aiim.org/pdfa/ns/schema#">ZUGFeRD PDFA Extension Schema</schema>
+      <namespaceURI xmlns="http://www.aiim.org/pdfa/ns/schema#">urn:ferd:pdfa:CrossIndustryDocument:invoice:1p0#</namespaceURI>
+      <prefix xmlns="http://www.aiim.org/pdfa/ns/schema#">zf</prefix>
+      <property xmlns="http://www.aiim.org/pdfa/ns/schema#">
+       <rdf:Seq>
+        <rdf:li rdf:parseType="Resource">
+         <name xmlns="http://www.aiim.org/pdfa/ns/property#">DocumentFileName</name>
+         <valueType xmlns="http://www.aiim.org/pdfa/ns/property#">Text</valueType>
+         <category xmlns="http://www.aiim.org/pdfa/ns/property#">external</category>
+         <description xmlns="http://www.aiim.org/pdfa/ns/property#">name of the embedded XML invoice file</description>
+        </rdf:li>
+        <rdf:li rdf:parseType="Resource">
+         <name xmlns="http://www.aiim.org/pdfa/ns/property#">DocumentType</name>
+         <valueType xmlns="http://www.aiim.org/pdfa/ns/property#">Text</valueType>
+         <category xmlns="http://www.aiim.org/pdfa/ns/property#">external</category>
+         <description xmlns="http://www.aiim.org/pdfa/ns/property#">INVOICE</description>
+        </rdf:li>
+        <rdf:li rdf:parseType="Resource">
+         <name xmlns="http://www.aiim.org/pdfa/ns/property#">Version</name>
+         <valueType xmlns="http://www.aiim.org/pdfa/ns/property#">Text</valueType>
+         <category xmlns="http://www.aiim.org/pdfa/ns/property#">external</category>
+         <description xmlns="http://www.aiim.org/pdfa/ns/property#">The actual version of the ZUGFeRD data</description>
+        </rdf:li>
+        <rdf:li rdf:parseType="Resource">
+         <name xmlns="http://www.aiim.org/pdfa/ns/property#">ConformanceLevel</name>
+         <valueType xmlns="http://www.aiim.org/pdfa/ns/property#">Text</valueType>
+         <category xmlns="http://www.aiim.org/pdfa/ns/property#">external</category>
+         <description xmlns="http://www.aiim.org/pdfa/ns/property#">The conformance level of the ZUGFeRD data</description>
+        </rdf:li>
+       </rdf:Seq>
+      </property>
+     </rdf:li>
+    </rdf:Bag>
+   </schemas>
+  </rdf:Description>
+  <rdf:Description xmlns:zf="urn:ferd:pdfa:CrossIndustryDocument:invoice:1p0#" rdf:about="" zf:ConformanceLevel="EXTENDED" zf:DocumentFileName="ZUGFeRD-invoice.xml" zf:DocumentType="INVOICE" zf:Version="1.0"/>
+ </rdf:RDF>
+</x:xmpmeta><?xpacket end="w"?>
+`
+	xmpParser := xmpxml.NewDomXmpParser()
+	xmpParser.SetStrictParsing(false) // because of urn:ferd:pdfa:CrossIndustryDocument:invoice:1p0#
+	xmp, err := xmpParser.ParseBytes([]byte(xmpmeta))
+	noError(t, "parse", err)
+	equal(t, "AllSchemas()", len(xmp.AllSchemas()), 3)
+	// Java sets the test's parser lenient here, and reads the packet back with it.
+	xdb := xmpxml.NewDomXmpParser()
+	xdb.SetStrictParsing(false)
+	checkTransformWith(t, xdb, xmp,
+		"24184050253482598519717049591928808068361084729810048071472983378913631802817",
+		len(xmp.AllSchemas()))
+}
+
+func TestEmptyPrefixInStructuredProperty(t *testing.T) {
+	// XMP by Claude Sonnet 5.6
+	xmpmeta := `<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+         xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/"
+         xmlns:stEvt="http://ns.adobe.com/xap/1.0/sType/ResourceEvent#">
+  <rdf:Description rdf:about="" xmlns="http://ns.adobe.com/xap/1.0/sType/Version#">
+    <xmpMM:Versions>
+      <rdf:Seq>
+        <rdf:li rdf:parseType="Resource">
+          <event rdf:parseType="Resource">
+            <stEvt:action>saved</stEvt:action>
+          </event>
+        </rdf:li>
+      </rdf:Seq>
+    </xmpMM:Versions>
+  </rdf:Description>
+</rdf:RDF>
+<?xpacket end="w"?>`
+	xmp, err := xmpxml.NewDomXmpParser().ParseBytes([]byte(xmpmeta))
+	noError(t, "parse", err)
+	equal(t, "AllSchemas()", len(xmp.AllSchemas()), 1)
+	mm := xmp.XMPMediaManagementSchema()
+	if mm == nil {
+		t.Fatal("XMPMediaManagementSchema() = nil")
+	}
+	ap := mm.VersionsProperty()
+	if ap == nil {
+		t.Fatal("VersionsProperty() = nil")
+	}
+	versions := ap.AllProperties()
+	if len(versions) == 0 {
+		t.Fatal("VersionsProperty() holds no version")
+	}
+	vt, isVersion := versions[0].(*xmptype.VersionType)
+	if !isVersion {
+		t.Fatalf("the first version = %T, want a VersionType", versions[0])
+	}
+	event := vt.Event()
+	if event == nil {
+		t.Fatal("Event() = nil")
+	}
+	equal(t, "Event().Action()", event.Action(), "saved")
+	checkTransform(t, xmp,
+		"19150107935162277606154305705908524946832562102643634043211014705810745586744",
+		len(xmp.AllSchemas()))
 }
