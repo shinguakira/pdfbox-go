@@ -444,7 +444,7 @@ What it costs: `[/Pattern /DeviceRGB]` works, because a device name needs no res
 
 **What correct would be** The Java as it stands, so this entry is closed as not a bug. Viewers disagree on whether the underlying colour space of a `/Pattern` colour space may be given as a resource name. For `[/Pattern /cs2]` with `/cs2 /DeviceRGB` in the page's `/ColorSpace` dictionary, Firefox and Edge draw the uncoloured patterns. Chrome and Adobe Acrobat do not, and a tool that writes PDFs has to stay compatible with them, so it is unlikely to write such a file.
 
-**In the Go** kept. `go/pdfbox/pdmodel/graphics/color/create.go`, the `cos.Pattern` case of `createFromArray`, builds the underlying colour space with the one-argument `Create`, as the Java does, and says so above the line. `[/Pattern /CS1]` fails with `ErrMissingResource` where the Java throws `MissingResourceException`. The Go resolved the name through the resources (`de70d9377`) until this entry was closed.
+**In the Go** kept. `go/pdfbox/pdmodel/graphics/color/create.go`, the `cos.Pattern` case of `createFromArray`, builds the underlying colour space with the one-argument `Create`, as the Java does, and says so above the line. `[/Pattern /CS1]` fails with `ErrMissingResource` where the Java throws `MissingResourceException`. The Go resolved the name through the resources (`de70d9377`) until this entry was closed. Tested by `TestPatternUnderlyingNameIsNotLookedUpInTheResources` in `go/pdfbox/pdmodel/javabug51_external_test.go`.
 
 ---
 
